@@ -1,0 +1,65 @@
+name: Build ACK 6.18 for Xiaomi Mi 10 (umi)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      ack_branch:
+        description: 'AOSP ACK 6.18 branch'
+        required: false
+        default: 'android17-6.18-lts'
+      usb_g_serial:
+        description: 'Enable built-in g_serial USB CDC-ACM gadget for bring-up'
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout umi-ack618
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex libssl-dev libelf-dev dwarves \
+            cpio xz-utils lz4 zstd kmod ccache python3 \
+            clang lld llvm device-tree-compiler rsync
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-ack618-${{ github.sha }}
+          restore-keys: |
+            ccache-ack618-
+
+      - name: Shallow-clone AOSP ACK 6.18
+        env:
+          ACK_BRANCH: ${{ inputs.ack_branch || 'android17-6.18-lts' }}
+        run: |
+          git clone --depth=1 --single-branch --branch "$ACK_BRANCH" \
+            https://android.googlesource.com/kernel/common "$RUNNER_TEMP/ack-6.18"
+          git -C "$RUNNER_TEMP/ack-6.18" --no-pager log -1 --oneline
+
+      - name: Build ACK 6.18 Image.gz and umi DTBs
+        env:
+          SRC: ${{ runner.temp }}/ack-6.18
+          OUT: ${{ runner.temp }}/out-umi
+          USB_G_SERIAL: ${{ inputs.usb_g_serial != false && '1' || '0' }}
+        run: bash scripts/build-ci.sh
+
+      - name: Upload kernel & DTB artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: umi-ack618-${{ github.run_number }}
+          path: |
+            dist/Image.gz
+            dist/*.dtb
+            dist/effective.config
+          retention-days: 14

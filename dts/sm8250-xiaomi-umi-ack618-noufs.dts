@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+
+#include "sm8250-xiaomi-umi-min-common.dtsi"
+#include "umi-dtbo-stubs.dtsi"
+
+/ {
+	model = "Xiaomi Mi 10 (umi) ACK 6.18 No-UFS";
+	compatible = "xiaomi,umi", "qcom,sm8250";
+};
+
+&uart6 {
+	status = "disabled";
+	/delete-node/ bluetooth;
+};
+
+&ufs_mem_hc {
+	status = "disabled";
+};

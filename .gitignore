@@ -1,0 +1,12 @@
+# Large local backups, build outputs, and VM files
+stock/
+out/
+debug-ramdisk/
+ref/
+lima-build.yaml
+build-phase1.sh
+*.img
+*.dtb
+*.gz
+*.log
+.DS_Store
