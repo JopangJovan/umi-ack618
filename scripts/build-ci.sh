@@ -6,11 +6,13 @@ SRC="${SRC:?SRC must point to ACK 6.18 kernel tree}"
 OUT="${OUT:-$REPO_ROOT/out-ci}"
 DIST="${DIST:-$REPO_ROOT/dist}"
 DTS_DIR="$SRC/arch/arm64/boot/dts/qcom"
-USB_G_SERIAL="${USB_G_SERIAL:-1}"
 
 export PATH="/usr/lib/ccache:$PATH"
 export CCACHE_DIR="${CCACHE_DIR:-$HOME/.cache/ccache}"
 export CCACHE_MAXSIZE="4G"
+export CCACHE_BASEDIR="$(dirname "$SRC")"
+export CCACHE_NOHASHDIR=1
+export CCACHE_SLOPPINESS="file_macro,time_macros,include_file_mtime,include_file_ctime"
 ccache -z || true
 
 echo "=== Installing umi DTS + DTBO stubs ==="
@@ -29,22 +31,10 @@ echo "=== Configuring ACK 6.18 (gki_defconfig + umi-ack618.fragment) ==="
 mkdir -p "$OUT" "$DIST"
 make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
 "$SRC/scripts/kconfig/merge_config.sh" -m -O "$OUT" "$OUT/.config" "$REPO_ROOT/umi-ack618.fragment"
-
-if [ "$USB_G_SERIAL" = "1" ]; then
-  cat << 'EOF' > /tmp/ci-usb-serial.fragment
-CONFIG_DEVTMPFS=y
-CONFIG_DEVTMPFS_MOUNT=y
-CONFIG_USB_DWC3_GADGET=y
-# CONFIG_USB_DWC3_DUAL_ROLE is not set
-# CONFIG_USB_DWC3_HOST is not set
-CONFIG_USB_G_SERIAL=y
-# CONFIG_QCOM_CPR is not set
-# CONFIG_ARM_QCOM_CPUFREQ_HW is not set
-EOF
-  "$SRC/scripts/kconfig/merge_config.sh" -m -O "$OUT" "$OUT/.config" /tmp/ci-usb-serial.fragment
-fi
-
 make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+
+echo "=== Verifying key USB bring-up configs ==="
+grep -E "^CONFIG_(DEVTMPFS|USB_DWC3_GADGET|USB_G_SERIAL|SCSI_UFS_QCOM|DRM_SIMPLEDRM|QCOM_WDT)=" "$OUT/.config" | sort
 
 echo "=== Building DTBs (with -@ for __symbols__ so ABL dtbo applies) ==="
 make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 DTC_FLAGS="-@" \
