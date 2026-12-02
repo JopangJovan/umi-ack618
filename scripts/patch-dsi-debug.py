@@ -1,16 +1,42 @@
 #!/usr/bin/env python3
-"""Diagnostic + polling fallback for SM8250 DSI0 CMD_DMA timeout (-110)."""
+"""Fix stale ABL cont-splash DSI0 IRQ bits blocking edge-triggered dsi_isr on SM8250.
+
+ABL leaves DSI0 INTR_CTRL with CMD_MDP_DONE (bit 8) and MASK_CMD_MDP_DONE (bit 9)
+asserted (0x02000700). Because msm_mdss IRQ 4 is edge-triggered, the combined DSI0
+IRQ wire stays stuck HIGH and dsi_isr never fires. Clear all stale W1C status bits
+and masks in msm_dsi_host_enable_irq() before enabling IRQ 4.
+"""
 import sys
 from pathlib import Path
 
 def main():
     p = Path(sys.argv[1])
     src = p.read_text()
-    if "dsi_cmd_dma_tx: timeout" in src:
-        print(f"{p}: already patched")
-        return
 
-    old = """\tif (triggered) {
+    if "Clear stale ABL cont-splash DSI IRQ" not in src:
+        old_en = """void msm_dsi_host_enable_irq(struct mipi_dsi_host *host)
+{
+\tstruct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+
+\tenable_irq(msm_host->irq);
+}"""
+        new_en = """void msm_dsi_host_enable_irq(struct mipi_dsi_host *host)
+{
+\tstruct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+
+\t/* Clear stale ABL cont-splash DSI IRQ status & masks before enabling edge IRQ */
+\tdsi_write(msm_host, REG_DSI_INTR_CTRL,
+\t\t  DSI_IRQ_CMD_DMA_DONE | DSI_IRQ_CMD_MDP_DONE |
+\t\t  DSI_IRQ_VIDEO_DONE | DSI_IRQ_BTA_DONE | DSI_IRQ_ERROR);
+\twmb();
+\tenable_irq(msm_host->irq);
+}"""
+        if old_en not in src:
+            sys.exit(f"enable_irq anchor not found in {p}")
+        src = src.replace(old_en, new_en, 1)
+
+    if "dsi_cmd_dma_tx: timeout" not in src:
+        old = """\tif (triggered) {
 \t\tret = wait_for_completion_timeout(&msm_host->dma_comp,
 \t\t\t\t\tmsecs_to_jiffies(200));
 \t\tDBG("ret=%d", ret);
@@ -20,7 +46,7 @@ def main():
 \t\t\tret = len;
 \t} else {"""
 
-    new = """\tif (triggered) {
+        new = """\tif (triggered) {
 \t\tret = wait_for_completion_timeout(&msm_host->dma_comp,
 \t\t\t\t\tmsecs_to_jiffies(200));
 \t\tDBG("ret=%d", ret);
@@ -42,11 +68,12 @@ def main():
 \t\t\tret = len;
 \t\t}
 \t} else {"""
+        if old not in src:
+            sys.exit(f"dma_tx anchor not found in {p}")
+        src = src.replace(old, new, 1)
 
-    if old not in src:
-        sys.exit(f"Anchor not found in {p}")
-    p.write_text(src.replace(old, new, 1))
-    print(f"Patched {p} with DSI CMD_DMA diagnostic/fallback")
+    p.write_text(src)
+    print(f"Patched {p} with stale DSI IRQ clear + CMD_DMA diagnostic")
 
 if __name__ == "__main__":
     main()
