@@ -109,4 +109,7 @@ void qtee_shmbridge_flush_shm_buf(struct qtee_shm *shm);
  */
 void qtee_shmbridge_inv_shm_buf(struct qtee_shm *shm);
 
+struct vm_area_struct;
+int qtee_shmbridge_mmap_shm(struct qtee_shm *shm, struct vm_area_struct *vma);
+
 #endif /*__QTEE_SHMBRIDGE_H__*/

@@ -2285,6 +2285,7 @@ static int __qseecom_process_reentrancy_blocked_on_listener(
 {
 	struct qseecom_registered_listener_list *list_ptr;
 	int ret = 0;
+	int blocked_retries = 0;
 	struct qseecom_continue_blocked_request_ireq ireq;
 	struct qseecom_command_scm_resp continue_resp;
 	unsigned int session_id;
@@ -2404,6 +2405,15 @@ static int __qseecom_process_reentrancy_blocked_on_listener(
 		resp->resp_type = continue_resp.resp_type;
 		resp->data = continue_resp.data;
 		pr_err("unblock resp = %d\n", resp->result);
+		if (resp->result == QSEOS_RESULT_BLOCKED_ON_LISTENER) {
+			if (++blocked_retries > 200) {
+				pr_err("Lsntr %d stuck blocked after %d retries, aborting\n",
+					resp->data, blocked_retries);
+				ret = -EBUSY;
+				goto exit;
+			}
+			msleep(10);
+		}
 	} while (resp->result == QSEOS_RESULT_BLOCKED_ON_LISTENER);
 
 	if (resp->result != QSEOS_RESULT_INCOMPLETE) {

@@ -17,6 +17,7 @@
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/qtee_shmbridge.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
@@ -59,6 +60,8 @@ struct ion_compat_buf {
 	struct device *dev;
 	void *vaddr;
 	dma_addr_t daddr;
+	struct qtee_shm tzshm;
+	bool is_tzshm;
 	struct page **pages;
 	unsigned long nr_pages;
 	size_t size;
@@ -90,6 +93,18 @@ static struct sg_table *ion_compat_map_dma_buf(struct dma_buf_attachment *att,
 			kfree(sgt);
 			return ERR_PTR(ret);
 		}
+		return sgt;
+	}
+
+	if (buf->is_tzshm) {
+		ret = sg_alloc_table(sgt, 1, GFP_KERNEL);
+		if (ret) {
+			kfree(sgt);
+			return ERR_PTR(ret);
+		}
+		sg_set_page(sgt->sgl, phys_to_page(buf->daddr), buf->size, 0);
+		sg_dma_address(sgt->sgl) = buf->daddr;
+		sg_dma_len(sgt->sgl) = buf->size;
 		return sgt;
 	}
 
@@ -127,6 +142,8 @@ static void ion_compat_release(struct dma_buf *dmabuf)
 				__free_page(buf->pages[i]);
 		}
 		kvfree(buf->pages);
+	} else if (buf->is_tzshm) {
+		qtee_shmbridge_free_shm(&buf->tzshm);
 	} else {
 		dma_free_coherent(buf->dev, buf->size, buf->vaddr, buf->daddr);
 	}
@@ -153,6 +170,9 @@ static int ion_compat_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 		}
 		return 0;
 	}
+
+	if (buf->is_tzshm)
+		return qtee_shmbridge_mmap_shm(&buf->tzshm, vma);
 
 	return dma_mmap_coherent(buf->dev, vma, buf->vaddr, buf->daddr,
 				 buf->size);
@@ -272,11 +292,17 @@ static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 				return ret;
 			}
 		} else {
-			buf->vaddr = dma_alloc_coherent(buf->dev, buf->size,
-							&buf->daddr, GFP_KERNEL);
-			if (!buf->vaddr) {
-				kfree(buf);
-				return -ENOMEM;
+			if (qtee_shmbridge_allocate_shm(buf->size, &buf->tzshm) == 0) {
+				buf->is_tzshm = true;
+				buf->vaddr = buf->tzshm.vaddr;
+				buf->daddr = buf->tzshm.paddr;
+			} else {
+				buf->vaddr = dma_alloc_coherent(buf->dev, buf->size,
+								&buf->daddr, GFP_KERNEL);
+				if (!buf->vaddr) {
+					kfree(buf);
+					return -ENOMEM;
+				}
 			}
 		}
 
@@ -292,6 +318,8 @@ static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 				for (i = 0; i < buf->nr_pages; i++)
 					__free_page(buf->pages[i]);
 				kvfree(buf->pages);
+			} else if (buf->is_tzshm) {
+				qtee_shmbridge_free_shm(&buf->tzshm);
 			} else {
 				dma_free_coherent(buf->dev, buf->size,
 						  buf->vaddr, buf->daddr);
