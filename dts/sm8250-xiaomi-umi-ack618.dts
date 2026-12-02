@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * Xiaomi Mi 10 (umi / SM8250 / kona) — Phase 2 ACK 6.18 Android DTS
- * Includes: /soc path rename (via build-ci.sh), 8 CPUs (no PSCI power-collapse),
- * UFS 3.0 + hardware ICE (crypto@1d90000), USB DWC3 (a600000.usb),
- * QSEECOM (/dev/qseecom), simpledrm fbcon, ABL stock dtbo stubs.
+ * Xiaomi Mi 10 (umi / SM8250 / kona) — ACK 6.18 Android DTS
+ * Includes: /soc path rename (via build-ci.sh), 8 CPUs (2.84GHz CPUFreq HW),
+ * UFS 3.0 + hardware ICE, USB DWC3, QSEECOM, Adreno 650 GPU + GMU,
+ * ST FTS521 touch, PM8150B battery/charging, QCA6390 Wi-Fi/BT,
+ * ADSP + WCD938x + dual CS35L41 audio.
  */
 
 /dts-v1/;
 
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
 #include "sm8250-xiaomi-umi-android-common.dtsi"
 #include "umi-dtbo-stubs.dtsi"
 
@@ -31,6 +34,61 @@
 			alignment = <0x0 0x400000>;
 			size = <0x0 0x1000000>;
 		};
+	};
+
+	qca6390_pmu: qca6390-pmu {
+		compatible = "qcom,qca6390-pmu";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&bt_default_state>, <&wlan_default_state>;
+
+		vddaon-supply = <&vreg_s6a_0p95>;
+		vddpmu-supply = <&vreg_s2f_0p95>;
+		vddrfa0p95-supply = <&vreg_s2f_0p95>;
+		vddrfa1p3-supply = <&vreg_s8c_1p35>;
+		vddrfa1p9-supply = <&vreg_s5a_1p9>;
+		vddpcie1p3-supply = <&vreg_s8c_1p35>;
+		vddpcie1p9-supply = <&vreg_s5a_1p9>;
+		vddio-supply = <&vreg_s4a_1p8>;
+
+		wlan-enable-gpios = <&tlmm 20 GPIO_ACTIVE_HIGH>;
+		bt-enable-gpios = <&tlmm 21 GPIO_ACTIVE_HIGH>;
+
+		regulators {
+			vreg_pmu_rfa_cmn: ldo0 { regulator-name = "vreg_pmu_rfa_cmn"; };
+			vreg_pmu_aon_0p59: ldo1 { regulator-name = "vreg_pmu_aon_0p59"; };
+			vreg_pmu_wlcx_0p8: ldo2 { regulator-name = "vreg_pmu_wlcx_0p8"; };
+			vreg_pmu_wlmx_0p85: ldo3 { regulator-name = "vreg_pmu_wlmx_0p85"; };
+			vreg_pmu_btcmx_0p85: ldo4 { regulator-name = "vreg_pmu_btcmx_0p85"; };
+			vreg_pmu_rfa_0p8: ldo5 { regulator-name = "vreg_pmu_rfa_0p8"; };
+			vreg_pmu_rfa_1p2: ldo6 { regulator-name = "vreg_pmu_rfa_1p2"; };
+			vreg_pmu_rfa_1p7: ldo7 { regulator-name = "vreg_pmu_rfa_1p7"; };
+			vreg_pmu_pcie_0p9: ldo8 { regulator-name = "vreg_pmu_pcie_0p9"; };
+			vreg_pmu_pcie_1p8: ldo9 { regulator-name = "vreg_pmu_pcie_1p8"; };
+		};
+	};
+
+	wcd938x: audio-codec {
+		compatible = "qcom,wcd9380-codec";
+		status = "okay";
+		reset-gpios = <&tlmm 32 GPIO_ACTIVE_LOW>;
+
+		vdd-buck-supply = <&vreg_s4a_1p8>;
+		vdd-rxtx-supply = <&vreg_s4a_1p8>;
+		vdd-io-supply = <&vreg_s4a_1p8>;
+		vdd-mic-bias-supply = <&vreg_bob>;
+
+		qcom,micbias1-microvolt = <2750000>;
+		qcom,micbias2-microvolt = <2750000>;
+		qcom,micbias3-microvolt = <2750000>;
+		qcom,micbias4-microvolt = <2750000>;
+		qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000 500000 500000 500000 500000>;
+		qcom,mbhc-headset-vthreshold-microvolt = <1700000>;
+		qcom,mbhc-headphone-vthreshold-microvolt = <50000>;
+		qcom,rx-device = <&wcd_rx>;
+		qcom,tx-device = <&wcd_tx>;
+
+		#sound-dai-cells = <1>;
 	};
 };
 
@@ -64,6 +122,15 @@
 	};
 };
 
+&spmi_bus {
+	pmic@2 {
+		battery-fg@4000 {
+			compatible = "qcom,pm8150b-fg-simple";
+			reg = <0x4000>;
+		};
+	};
+};
+
 &ufs_mem_hc {
 	qcom,ice = <&ice>;
 };
@@ -79,37 +146,124 @@
 &cpu_pd7 { /delete-property/ domain-idle-states; };
 &cluster_pd { /delete-property/ domain-idle-states; };
 
-&uart6 {
-	status = "disabled";
-	/delete-node/ bluetooth;
-};
-
 &gpi_dma0 { status = "disabled"; };
 &gpi_dma2 { status = "disabled"; };
-&qupv3_id_0 { status = "disabled"; };
 &qupv3_id_2 { status = "disabled"; };
 &pm8150b_typec { status = "disabled"; };
 &pm8150b_vbus { status = "disabled"; };
 
-/* --- Phase 3: TLMM NORTH reserved ranges (unlock GPIO12 panel reset) --- */
+/* --- TLMM NORTH reserved ranges (unlock GPIO12 reset, GPIO20/21 WLAN/BT, GPIO124 sw-ctrl) --- */
 &tlmm {
 	/delete-property/ gpio-reserved-ranges;
 	gpio-reserved-ranges = <28 4>, <40 4>;
+
+	bt_default_state: bt-default-state {
+		pins = "gpio21";
+		function = "gpio";
+		drive-strength = <16>;
+		output-high;
+		bias-pull-up;
+	};
+
+	wlan_default_state: wlan-default-state {
+		pins = "gpio20";
+		function = "gpio";
+		drive-strength = <16>;
+		output-low;
+		bias-pull-up;
+	};
+
+	sw_ctrl_hog: sw-ctrl-hog {
+		gpio-hog;
+		gpios = <124 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "sw-ctrl";
+	};
+
+	umi_wcd_reset_default: wcd938x-reset-default-state {
+		pins = "gpio32";
+		function = "gpio";
+		drive-strength = <16>;
+		output-high;
+	};
+
+	umi_wcd_reset_sleep: wcd938x-reset-sleep-state {
+		pins = "gpio32";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+		output-low;
+	};
+
+	cs35l41_rcv_irq: cs35l41-irq {
+		pins = "gpio112";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+		input-enable;
+	};
+
+	cs35l41_spk_irq: cs35l41-spk-irq {
+		pins = "gpio113";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+		input-enable;
+	};
+
+	cs35l41_reset: cs35l41-reset {
+		pins = "gpio114";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	tert_tdm_active: tert-tdm-active-state {
+		sck-pins {
+			pins = "gpio133";
+			function = "mi2s2_sck";
+			drive-strength = <8>;
+			bias-disable;
+			output-high;
+		};
+
+		din-pins {
+			pins = "gpio134";
+			function = "mi2s2_data0";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		ws-pins {
+			pins = "gpio135";
+			function = "mi2s2_ws";
+			drive-strength = <8>;
+			bias-disable;
+			output-high;
+		};
+
+		dout-pins {
+			pins = "gpio137";
+			function = "mi2s2_data1";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
 };
 
-/* --- Phase 3: Mainline DRM/MSM Display + Samsung 38_0c_0a OLED Panel --- */
+/* --- Display: keep mdss disabled by default for live simpledrm + separate_gpu_kms --- */
 &mdss {
-	status = "okay";
+	status = "disabled";
 };
 
 &mdss_dsi0 {
 	vdda-supply = <&vreg_l9a_1p2>;
-	status = "okay";
+	status = "disabled";
 };
 
 &mdss_dsi0_phy {
 	vdds-supply = <&vreg_l5a_0p88>;
-	status = "okay";
+	status = "disabled";
 };
 
 #include "xiaomi-umi-panels.dtsi"
@@ -121,7 +275,7 @@
 	};
 };
 
-/* --- Phase 3: Adreno 650 GPU + GMU (firmware in /vendor/firmware/) --- */
+/* --- Adreno 650 GPU + GMU --- */
 &gmu {
 	status = "okay";
 };
@@ -134,5 +288,334 @@
 	};
 };
 
-/* --- Phase 3: ST FTS Touchscreen on i2c13 (qupv3_id_1 + gpi_dma1) --- */
+/* --- PCIe0 -> QCA6390 Wi-Fi --- */
+&pcie0 {
+	status = "okay";
+};
+
+&pcie0_phy {
+	vdda-phy-supply = <&vreg_l5a_0p88>;
+	vdda-pll-supply = <&vreg_l9a_1p2>;
+	status = "okay";
+};
+
+&pcieport0 {
+	wifi@0 {
+		compatible = "pci17cb,1101";
+		reg = <0x10000 0x0 0x0 0x0 0x0>;
+		local-mac-address = [a6 d7 9d 78 3d cb];
+
+		vddrfacmn-supply = <&vreg_pmu_rfa_cmn>;
+		vddaon-supply = <&vreg_pmu_aon_0p59>;
+		vddwlcx-supply = <&vreg_pmu_wlcx_0p8>;
+		vddwlmx-supply = <&vreg_pmu_wlmx_0p85>;
+		vddrfa0p8-supply = <&vreg_pmu_rfa_0p8>;
+		vddrfa1p2-supply = <&vreg_pmu_rfa_1p2>;
+		vddrfa1p7-supply = <&vreg_pmu_rfa_1p7>;
+		vddpcie0p9-supply = <&vreg_pmu_pcie_0p9>;
+		vddpcie1p8-supply = <&vreg_pmu_pcie_1p8>;
+	};
+};
+
+/* --- ADSP + WCD938x + Dual CS35L41 Audio --- */
+&adsp {
+	status = "okay";
+	firmware-name = "adsp.mdt";
+
+	glink-edge {
+		apr {
+			service@3 {
+				iommus = <&apps_smmu 0x1801 0x0>;
+			};
+		};
+	};
+};
+
+&sound {
+	compatible = "qcom,sm8250-sndcard";
+	model = "Xiaomi Mi 10";
+	widgets =
+		"Microphone", "Digital Mic0",
+		"Microphone", "Digital Mic1",
+		"Microphone", "Digital Mic2",
+		"Microphone", "Digital Mic3",
+		"Microphone", "Digital Mic4",
+		"Microphone", "Digital Mic5";
+	audio-routing =
+		"AMIC1", "MIC BIAS1",
+		"AMIC2", "MIC BIAS2",
+		"AMIC3", "MIC BIAS3",
+		"AMIC4", "MIC BIAS3",
+		"AMIC5", "MIC BIAS4",
+		"Digital Mic0", "MIC BIAS3",
+		"Digital Mic1", "MIC BIAS3",
+		"Digital Mic2", "MIC BIAS1",
+		"Digital Mic3", "MIC BIAS1",
+		"Digital Mic4", "MIC BIAS4",
+		"Digital Mic5", "MIC BIAS4",
+		"TX SWR_ADC0", "ADC1_OUTPUT",
+		"TX SWR_ADC1", "ADC2_OUTPUT",
+		"TX SWR_ADC2", "ADC3_OUTPUT",
+		"TX SWR_ADC3", "ADC4_OUTPUT",
+		"DMIC1 Pin", "MIC BIAS3",
+		"DMIC2 Pin", "MIC BIAS3",
+		"DMIC3 Pin", "MIC BIAS1",
+		"DMIC4 Pin", "MIC BIAS1",
+		"DMIC5 Pin", "MIC BIAS4",
+		"DMIC6 Pin", "MIC BIAS4",
+		"TX SWR_DMIC0", "DMIC1_OUTPUT",
+		"TX SWR_DMIC1", "DMIC2_OUTPUT",
+		"TX SWR_DMIC2", "DMIC3_OUTPUT",
+		"TX SWR_DMIC3", "DMIC4_OUTPUT",
+		"TX SWR_DMIC4", "DMIC5_OUTPUT",
+		"TX SWR_DMIC5", "DMIC6_OUTPUT",
+		"TX SWR_DMIC6", "DMIC7_OUTPUT",
+		"TX SWR_DMIC7", "DMIC8_OUTPUT",
+		"VA_AIF1 CAP", "VA_SWR_CLK",
+		"VA_AIF2 CAP", "VA_SWR_CLK",
+		"VA_AIF3 CAP", "VA_SWR_CLK",
+		"Digital Mic0", "VA MIC BIAS3",
+		"Digital Mic1", "VA MIC BIAS3",
+		"Digital Mic2", "VA MIC BIAS1",
+		"Digital Mic3", "VA MIC BIAS1",
+		"Digital Mic4", "VA MIC BIAS4",
+		"Digital Mic5", "VA MIC BIAS4",
+		"DMIC0 Pin", "Digital Mic0",
+		"DMIC1 Pin", "Digital Mic1",
+		"DMIC2 Pin", "Digital Mic2",
+		"DMIC3 Pin", "Digital Mic3",
+		"DMIC4 Pin", "Digital Mic4",
+		"DMIC5 Pin", "Digital Mic5",
+		"VA DMIC0", "VA MIC BIAS3",
+		"VA DMIC1", "VA MIC BIAS3",
+		"VA DMIC2", "VA MIC BIAS1",
+		"VA DMIC3", "VA MIC BIAS1",
+		"VA DMIC4", "VA MIC BIAS4",
+		"VA DMIC5", "VA MIC BIAS4",
+		"VA SWR_ADC0", "VA_SWR_CLK",
+		"VA SWR_ADC0", "ADC1_OUTPUT",
+		"VA SWR_ADC1", "ADC2_OUTPUT",
+		"VA SWR_ADC2", "ADC3_OUTPUT",
+		"VA SWR_ADC3", "ADC4_OUTPUT",
+		"VA SWR_MIC0", "VA_SWR_CLK",
+		"VA SWR_MIC1", "VA_SWR_CLK",
+		"VA SWR_MIC2", "VA_SWR_CLK",
+		"VA SWR_MIC3", "VA_SWR_CLK",
+		"VA SWR_MIC4", "VA_SWR_CLK",
+		"VA SWR_MIC5", "VA_SWR_CLK",
+		"VA SWR_MIC6", "VA_SWR_CLK",
+		"VA SWR_MIC7", "VA_SWR_CLK",
+		"VA SWR_MIC0", "DMIC1_OUTPUT",
+		"VA SWR_MIC1", "DMIC2_OUTPUT",
+		"VA SWR_MIC2", "DMIC3_OUTPUT",
+		"VA SWR_MIC3", "DMIC4_OUTPUT",
+		"VA SWR_MIC4", "DMIC5_OUTPUT",
+		"VA SWR_MIC5", "DMIC6_OUTPUT",
+		"VA SWR_MIC6", "DMIC7_OUTPUT",
+		"VA SWR_MIC7", "DMIC8_OUTPUT";
+	pinctrl-names = "default";
+	pinctrl-0 = <&tert_tdm_active>;
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		};
+	};
+
+	speaker-dai-link {
+		link-name = "Tertiary TDM Playback";
+		cpu {
+			sound-dai = <&q6afedai TERTIARY_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&cs35l41_rcv 0>, <&cs35l41_speaker 0>;
+		};
+	};
+
+	amp-loopback-dai-link {
+		link-name = "Tertiary TDM Capture";
+		cpu {
+			sound-dai = <&q6afedai TERTIARY_TDM_TX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&cs35l41_rcv 0>, <&cs35l41_speaker 0>;
+		};
+	};
+
+	wcd-capture-dai-link {
+		link-name = "WCD Capture";
+		cpu {
+			sound-dai = <&q6afedai TX_CODEC_DMA_TX_3>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&wcd938x 1>, <&swr2 0>, <&txmacro 0>;
+		};
+	};
+
+	va-dai-link {
+		link-name = "VA Capture";
+		cpu {
+			sound-dai = <&q6afedai VA_CODEC_DMA_TX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&vamacro 0>;
+		};
+	};
+};
+
+&q6afedai {
+	dai@20 {
+		reg = <TERTIARY_MI2S_RX>;
+		qcom,sd-lines = <1>;
+	};
+};
+
+&q6asmdai {
+	iommus = <&apps_smmu 0x1801 0x0>;
+
+	dai@0 {
+		reg = <0>;
+	};
+
+	dai@1 {
+		reg = <1>;
+	};
+
+	dai@2 {
+		reg = <2>;
+	};
+};
+
+&swr1 {
+	status = "okay";
+	qcom,dout-ports = <5>;
+	qcom,din-ports = <0>;
+
+	wcd_rx: wcd9380-rx@0,4 {
+		compatible = "sdw20217010d00";
+		reg = <0 4>;
+		qcom,rx-port-mapping = <1 2 3 4 5>;
+	};
+};
+
+&swr2 {
+	status = "okay";
+	qcom,din-ports = <4>;
+	qcom,dout-ports = <0>;
+
+	wcd_tx: wcd9380-tx@0,3 {
+		compatible = "sdw20217010d00";
+		reg = <0 3>;
+		qcom,tx-port-mapping = <2 3 4 5>;
+	};
+};
+
+&i2c3 {
+	status = "okay";
+	clock-frequency = <1000000>;
+
+	cs35l41_speaker: speaker-amp@40 {
+		compatible = "cirrus,cs35l41";
+		status = "okay";
+		reg = <0x40>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <113 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cs35l41_spk_irq &cs35l41_reset>;
+		reset-gpios = <&tlmm 114 GPIO_ACTIVE_HIGH>;
+		cirrus,boost-type = <0>;
+		cirrus,boost-peak-milliamp = <4000>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <15>;
+		cirrus,asp-sdout-hiz = <1>;
+		cirrus,gpio2-src-select = <4>;
+		cirrus,gpio2-output-enable;
+		sound-name-prefix = "RCV";
+		VA-supply = <&vreg_s4a_1p8>;
+		VP-supply = <&vph_pwr>;
+		#sound-dai-cells = <1>;
+	};
+
+	cs35l41_rcv: speaker-amp@42 {
+		compatible = "cirrus,cs35l41";
+		status = "okay";
+		reg = <0x42>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <112 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cs35l41_rcv_irq>;
+		reset-gpios = <&tlmm 114 GPIO_ACTIVE_HIGH>;
+		cirrus,boost-type = <0>;
+		cirrus,boost-peak-milliamp = <4000>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <15>;
+		cirrus,asp-sdout-hiz = <1>;
+		cirrus,gpio2-src-select = <4>;
+		cirrus,gpio2-output-enable;
+		sound-name-prefix = "LCV";
+		VA-supply = <&vreg_s4a_1p8>;
+		VP-supply = <&vph_pwr>;
+		#sound-dai-cells = <1>;
+	};
+};
+
+&txmacro {
+	status = "okay";
+};
+
+&rxmacro {
+	status = "okay";
+};
+
+&vamacro {
+	pinctrl-names = "default";
+	pinctrl-0 = <&dmic01_active>;
+	vdd-micb-supply = <&vreg_s4a_1p8>;
+	qcom,dmic-sample-rate = <600000>;
+};
+
+&tert_mi2s_active {
+	/delete-node/ data0-pins;
+
+	ws-pins {
+		/delete-property/ output-high;
+	};
+
+	data1-pins {
+		pins = "gpio137";
+		function = "mi2s2_data1";
+		drive-strength = <8>;
+		bias-disable;
+	};
+};
+
+/* --- ST FTS521 Touchscreen on i2c13 (qupv3_id_1 + gpi_dma1) --- */
 #include "sm8250-xiaomi-umi-touch.dtsi"

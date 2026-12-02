@@ -40,10 +40,13 @@ if '"qcom,kona"' not in s:
     print("Patched ubwc_config.c with qcom,kona -> sm8250_data")
 PYEOF
 cp "$REPO_ROOT/drivers/umi/panel-xiaomi-umi.c" "$SRC/drivers/gpu/drm/panel/"
+cp "$REPO_ROOT/drivers/umi/pm8150b-battery.c" "$SRC/drivers/power/supply/"
 rm -rf "$SRC/drivers/input/touchscreen/fts521"
 cp -r "$REPO_ROOT/drivers/umi/fts521" "$SRC/drivers/input/touchscreen/fts521"
 grep -q "panel-xiaomi-umi.o" "$SRC/drivers/gpu/drm/panel/Makefile" || \
   echo 'obj-$(CONFIG_DRM_MIPI_DSI) += panel-xiaomi-umi.o' >> "$SRC/drivers/gpu/drm/panel/Makefile"
+grep -q "pm8150b-battery.o" "$SRC/drivers/power/supply/Makefile" || \
+  echo 'obj-$(CONFIG_POWER_SUPPLY) += pm8150b-battery.o' >> "$SRC/drivers/power/supply/Makefile"
 grep -q "fts521/" "$SRC/drivers/input/touchscreen/Makefile" || \
   echo 'obj-$(CONFIG_INPUT_TOUCHSCREEN) += fts521/' >> "$SRC/drivers/input/touchscreen/Makefile"
 
