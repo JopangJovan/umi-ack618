@@ -48,7 +48,7 @@
 #include <linux/device.h>
 #include <linux/version.h>
 #include <linux/gpio.h>
-#ifndef FB_EVENT_BLANK
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
 /* 7.x 删掉了 of_gpio.h：of_get_named_gpio() 整族移除，整数 gpio 的 legacy
  * 辅助函数搬到 gpio/legacy.h，desc_to_gpio() 在 gpio/consumer.h 里。 */
 #include <linux/gpio/consumer.h>
@@ -3573,7 +3573,7 @@ static int parse_dt(struct device *dev, struct fts_hw_platform_data *bdata)
 	struct device_node *np = dev->of_node;
 	u32 temp_val;
 
-#ifndef FB_EVENT_BLANK
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
 	/*
 	 * 7.x：中端号已经由标准 "interrupts" 属性给出（client->irq），
 	 * 这里没有需要解析的东西。保持 GPIO_NOT_DEFINED 让后面的
@@ -3618,7 +3618,7 @@ static int parse_dt(struct device *dev, struct fts_hw_platform_data *bdata)
 		logError(0, "%s bus_reg_name = %s\n", tag, name);
 	}
 
-#ifndef FB_EVENT_BLANK
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
 	/*
 	 * 7.x：复位脚走描述符 API（DT 里的标准 "reset-gpios"），再翻译回
 	 * fts_lib 用的整数编号。描述符会一直掌着这个引脚，所以

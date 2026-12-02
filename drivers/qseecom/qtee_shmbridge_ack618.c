@@ -75,7 +75,7 @@ int32_t qtee_shmbridge_register(phys_addr_t paddr, size_t size,
 		return -EINVAL;
 	*handle = 0;
 	ret = qcom_tzmem_shm_bridge_create(paddr, size, handle);
-	if (ret == -EEXIST || ret == -EBUSY) {
+	if (ret == -EEXIST || ret == -EBUSY || ret == 15) {
 		*handle = 0;
 		return 0;
 	}
