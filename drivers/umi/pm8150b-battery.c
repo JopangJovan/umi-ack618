@@ -258,7 +258,7 @@ static int pm8150b_batt_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, b);
 	psy_cfg.drv_data = b;
-	psy_cfg.of_node = pdev->dev.of_node;
+	psy_cfg.fwnode = dev_fwnode(&pdev->dev);
 
 	b->batt_psy = devm_power_supply_register(&pdev->dev, &pm8150b_batt_desc,
 						 &psy_cfg);
