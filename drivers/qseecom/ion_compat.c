@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Minimal Android 4.19 /dev/ion compatibility shim for ACK 6.18.
- * Allocates physically contiguous DMA-coherent memory and exports it as a
- * standard dma_buf fd so legacy API-30 Qualcomm userspace (qseecomd,
- * libQSEEComAPI.so, etc.) works without the deprecated ION framework.
+ * Android 4.19 /dev/ion compatibility shim for ACK 6.18.
+ *
+ * - System heap (heap_id 25, mask 0x2000000): allocates non-contiguous pages
+ *   via alloc_page() + sg_alloc_table_from_pages() + dma_map_sgtable() so
+ *   gralloc / SurfaceFlinger / Mesa Turnip can allocate arbitrarily many large
+ *   1080x2340+ framebuffers without exhausting CMA.
+ * - Contiguous heaps (qseecom, qseecom_ta, adsp, secure_dsp, user_contig):
+ *   allocates physically contiguous DMA-coherent memory for TZ/DSP userspace.
  */
 #include <linux/dma-buf.h>
 #include <linux/dma-mapping.h>
@@ -16,8 +20,10 @@
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/vmalloc.h>
 
 #define ION_IOC_MAGIC 'I'
+#define ION_SYSTEM_HEAP_ID 25
 
 struct ion_allocation_data {
 	__u64 len;
@@ -53,6 +59,8 @@ struct ion_compat_buf {
 	struct device *dev;
 	void *vaddr;
 	dma_addr_t daddr;
+	struct page **pages;
+	unsigned long nr_pages;
 	size_t size;
 };
 
@@ -69,6 +77,22 @@ static struct sg_table *ion_compat_map_dma_buf(struct dma_buf_attachment *att,
 	if (!sgt)
 		return ERR_PTR(-ENOMEM);
 
+	if (buf->pages) {
+		ret = sg_alloc_table_from_pages(sgt, buf->pages, buf->nr_pages,
+						0, buf->size, GFP_KERNEL);
+		if (ret) {
+			kfree(sgt);
+			return ERR_PTR(ret);
+		}
+		ret = dma_map_sgtable(att->dev, sgt, dir, 0);
+		if (ret) {
+			sg_free_table(sgt);
+			kfree(sgt);
+			return ERR_PTR(ret);
+		}
+		return sgt;
+	}
+
 	ret = dma_get_sgtable(buf->dev, sgt, buf->vaddr, buf->daddr, buf->size);
 	if (ret) {
 		kfree(sgt);
@@ -84,6 +108,10 @@ static void ion_compat_unmap_dma_buf(struct dma_buf_attachment *att,
 				     struct sg_table *sgt,
 				     enum dma_data_direction dir)
 {
+	struct ion_compat_buf *buf = att->dmabuf->priv;
+
+	if (buf->pages)
+		dma_unmap_sgtable(att->dev, sgt, dir, 0);
 	sg_free_table(sgt);
 	kfree(sgt);
 }
@@ -91,14 +119,40 @@ static void ion_compat_unmap_dma_buf(struct dma_buf_attachment *att,
 static void ion_compat_release(struct dma_buf *dmabuf)
 {
 	struct ion_compat_buf *buf = dmabuf->priv;
+	unsigned long i;
 
-	dma_free_coherent(buf->dev, buf->size, buf->vaddr, buf->daddr);
+	if (buf->pages) {
+		for (i = 0; i < buf->nr_pages; i++) {
+			if (buf->pages[i])
+				__free_page(buf->pages[i]);
+		}
+		kvfree(buf->pages);
+	} else {
+		dma_free_coherent(buf->dev, buf->size, buf->vaddr, buf->daddr);
+	}
 	kfree(buf);
 }
 
 static int ion_compat_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 {
 	struct ion_compat_buf *buf = dmabuf->priv;
+	unsigned long addr, i;
+	int ret;
+
+	if (buf->pages) {
+		addr = vma->vm_start;
+		i = vma->vm_pgoff;
+		while (addr < vma->vm_end && i < buf->nr_pages) {
+			ret = remap_pfn_range(vma, addr,
+					      page_to_pfn(buf->pages[i]),
+					      PAGE_SIZE, vma->vm_page_prot);
+			if (ret)
+				return ret;
+			addr += PAGE_SIZE;
+			i++;
+		}
+		return 0;
+	}
 
 	return dma_mmap_coherent(buf->dev, vma, buf->vaddr, buf->daddr,
 				 buf->size);
@@ -108,16 +162,48 @@ static int ion_compat_vmap(struct dma_buf *dmabuf, struct iosys_map *map)
 {
 	struct ion_compat_buf *buf = dmabuf->priv;
 
+	if (buf->pages) {
+		void *vaddr = vmap(buf->pages, buf->nr_pages, VM_MAP,
+				   PAGE_KERNEL);
+		if (!vaddr)
+			return -ENOMEM;
+		iosys_map_set_vaddr(map, vaddr);
+		return 0;
+	}
+
 	iosys_map_set_vaddr(map, buf->vaddr);
 	return 0;
 }
 
+static void ion_compat_vunmap(struct dma_buf *dmabuf, struct iosys_map *map)
+{
+	struct ion_compat_buf *buf = dmabuf->priv;
+
+	if (buf->pages && map->vaddr)
+		vunmap(map->vaddr);
+}
+
+static int ion_compat_begin_cpu_access(struct dma_buf *dmabuf,
+				       enum dma_data_direction dir)
+{
+	return 0;
+}
+
+static int ion_compat_end_cpu_access(struct dma_buf *dmabuf,
+				     enum dma_data_direction dir)
+{
+	return 0;
+}
+
 static const struct dma_buf_ops ion_compat_dmabuf_ops = {
-	.map_dma_buf   = ion_compat_map_dma_buf,
-	.unmap_dma_buf = ion_compat_unmap_dma_buf,
-	.release       = ion_compat_release,
-	.mmap          = ion_compat_mmap,
-	.vmap          = ion_compat_vmap,
+	.map_dma_buf      = ion_compat_map_dma_buf,
+	.unmap_dma_buf    = ion_compat_unmap_dma_buf,
+	.release          = ion_compat_release,
+	.mmap             = ion_compat_mmap,
+	.vmap             = ion_compat_vmap,
+	.vunmap           = ion_compat_vunmap,
+	.begin_cpu_access = ion_compat_begin_cpu_access,
+	.end_cpu_access   = ion_compat_end_cpu_access,
 };
 
 static const struct ion_heap_data ion_compat_heaps[] = {
@@ -129,6 +215,29 @@ static const struct ion_heap_data ion_compat_heaps[] = {
 	{ .name = "user_contig",.type = 4, .heap_id = 26 },
 };
 
+static int ion_compat_alloc_pages(struct ion_compat_buf *buf)
+{
+	unsigned long i;
+
+	buf->nr_pages = buf->size >> PAGE_SHIFT;
+	buf->pages = kvmalloc_array(buf->nr_pages, sizeof(struct page *),
+				    GFP_KERNEL | __GFP_ZERO);
+	if (!buf->pages)
+		return -ENOMEM;
+
+	for (i = 0; i < buf->nr_pages; i++) {
+		buf->pages[i] = alloc_page(GFP_HIGHUSER | __GFP_ZERO);
+		if (!buf->pages[i]) {
+			while (i--)
+				__free_page(buf->pages[i]);
+			kvfree(buf->pages);
+			buf->pages = NULL;
+			return -ENOMEM;
+		}
+	}
+	return 0;
+}
+
 static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 			     unsigned long arg)
 {
@@ -138,11 +247,12 @@ static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 		struct ion_compat_buf *buf;
 		DEFINE_DMA_BUF_EXPORT_INFO(exp_info);
 		struct dma_buf *dmabuf;
-		int fd;
+		bool use_system_heap;
+		int fd, ret;
 
 		if (copy_from_user(&data, (void __user *)arg, sizeof(data)))
 			return -EFAULT;
-		if (!data.len || data.len > (64 * 1024 * 1024))
+		if (!data.len || data.len > (256 * 1024 * 1024))
 			return -EINVAL;
 
 		buf = kzalloc(sizeof(*buf), GFP_KERNEL);
@@ -151,11 +261,23 @@ static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 
 		buf->dev = ion_compat_dev;
 		buf->size = PAGE_ALIGN(data.len);
-		buf->vaddr = dma_alloc_coherent(buf->dev, buf->size,
-						&buf->daddr, GFP_KERNEL);
-		if (!buf->vaddr) {
-			kfree(buf);
-			return -ENOMEM;
+
+		use_system_heap = (data.heap_id_mask == 0) ||
+				  (data.heap_id_mask & (1U << ION_SYSTEM_HEAP_ID));
+
+		if (use_system_heap) {
+			ret = ion_compat_alloc_pages(buf);
+			if (ret) {
+				kfree(buf);
+				return ret;
+			}
+		} else {
+			buf->vaddr = dma_alloc_coherent(buf->dev, buf->size,
+							&buf->daddr, GFP_KERNEL);
+			if (!buf->vaddr) {
+				kfree(buf);
+				return -ENOMEM;
+			}
 		}
 
 		exp_info.ops = &ion_compat_dmabuf_ops;
@@ -165,8 +287,15 @@ static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 
 		dmabuf = dma_buf_export(&exp_info);
 		if (IS_ERR(dmabuf)) {
-			dma_free_coherent(buf->dev, buf->size,
-					  buf->vaddr, buf->daddr);
+			if (buf->pages) {
+				unsigned long i;
+				for (i = 0; i < buf->nr_pages; i++)
+					__free_page(buf->pages[i]);
+				kvfree(buf->pages);
+			} else {
+				dma_free_coherent(buf->dev, buf->size,
+						  buf->vaddr, buf->daddr);
+			}
 			kfree(buf);
 			return PTR_ERR(dmabuf);
 		}
@@ -178,9 +307,8 @@ static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 		}
 
 		data.fd = fd;
-		if (copy_to_user((void __user *)arg, &data, sizeof(data))) {
+		if (copy_to_user((void __user *)arg, &data, sizeof(data)))
 			return -EFAULT;
-		}
 		return 0;
 	}
 	case ION_IOC_HEAP_QUERY: {
@@ -236,7 +364,7 @@ static int __init ion_compat_init(void)
 
 	ion_compat_dev = ion_compat_misc.this_device;
 	dma_coerce_mask_and_coherent(ion_compat_dev, DMA_BIT_MASK(32));
-	pr_info("ion_compat: registered /dev/ion shim for legacy userspace\n");
+	pr_info("ion_compat: registered /dev/ion shim (paged system heap + coherent TZ/DSP heaps)\n");
 	return 0;
 }
 
@@ -248,4 +376,4 @@ static void __exit ion_compat_exit(void)
 module_init(ion_compat_init);
 module_exit(ion_compat_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Minimal Android 4.19 /dev/ion DMA-buf compatibility shim");
+MODULE_DESCRIPTION("Android 4.19 /dev/ion DMA-buf compatibility shim");
