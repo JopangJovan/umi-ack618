@@ -15,8 +15,9 @@ jobs:
             python3-mako python3-yaml patchelf \
             bison flex glslang-tools
 
-      - name: Clone Mesa (shallow)
+      - name: Clone Mesa and libdrm (shallow)
         run: |
+          git clone --depth=1 https://gitlab.freedesktop.org/mesa/drm.git libdrm
           git clone --depth=1 https://gitlab.freedesktop.org/mesa/mesa.git mesa
 
       - name: Download Android NDK r27c
@@ -25,10 +26,21 @@ jobs:
           unzip -q android-ndk-r27c-linux.zip
           echo "ANDROID_NDK_HOME=$PWD/android-ndk-r27c" >> "$GITHUB_ENV"
 
-      - name: Configure and compile Mesa Turnip (msm KMD)
+      - name: Build libdrm + Mesa Turnip (msm KMD)
         run: |
           NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           NDK_SYS="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          PREFIX="$PWD/android-prefix"
+          mkdir -p "$PREFIX"
+
+          cat <<EOF > pkg-config-android.sh
+          #!/bin/sh
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig"
+          export PKG_CONFIG_SYSROOT_DIR="/"
+          exec /usr/bin/pkg-config "\$@"
+          EOF
+          chmod +x pkg-config-android.sh
+
           cat <<EOF > android-cross.txt
           [binaries]
           ar = '$NDK_BIN/llvm-ar'
@@ -37,6 +49,7 @@ jobs:
           c_ld = 'lld'
           cpp_ld = 'lld'
           strip = '$NDK_BIN/llvm-strip'
+          pkg-config = '$PWD/pkg-config-android.sh'
           [host_machine]
           system = 'android'
           cpu_family = 'aarch64'
@@ -47,7 +60,20 @@ jobs:
           cpp_link_args = ['-static-libstdc++']
           EOF
 
-          meson setup build mesa \
+          meson setup build-drm libdrm \
+            --cross-file android-cross.txt \
+            --prefix="$PREFIX" \
+            --default-library=static \
+            -Dbuildtype=release \
+            -Dintel=disabled -Dradeon=disabled -Damdgpu=disabled \
+            -Dnouveau=disabled -Dvmwgfx=disabled -Domap=disabled \
+            -Dexynos=disabled -Dfreedreno=enabled -Dtegra=disabled \
+            -Dvc4=disabled -Detnaviv=disabled -Dcairo-tests=disabled \
+            -Dman-pages=disabled -Dvalgrind=disabled -Dtests=false \
+            -Dinstall-test-programs=false -Dudev=false
+          ninja -C build-drm -j"$(nproc)" install
+
+          meson setup build-mesa mesa \
             --cross-file android-cross.txt \
             -Dbuildtype=release \
             -Dplatforms=android \
@@ -62,10 +88,10 @@ jobs:
             -Dzstd=disabled \
             -Dwerror=false
 
-          ninja -C build -j"$(nproc)" src/freedreno/vulkan/libvulkan_freedreno.so
+          ninja -C build-mesa -j"$(nproc)" src/freedreno/vulkan/libvulkan_freedreno.so
 
           mkdir -p dist
-          cp build/src/freedreno/vulkan/libvulkan_freedreno.so dist/vulkan.freedreno.so
+          cp build-mesa/src/freedreno/vulkan/libvulkan_freedreno.so dist/vulkan.freedreno.so
           patchelf --set-soname vulkan.freedreno.so dist/vulkan.freedreno.so
           ls -lh dist/vulkan.freedreno.so
 
