@@ -23,6 +23,14 @@
 			alignment = <0x0 0x400000>;
 			size = <0x0 0x1400000>;
 		};
+
+		umi_qseecom_ta_mem: qseecom_ta_region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
 	};
 };
 
@@ -42,6 +50,9 @@
 		reg = <0x0 0x82400000 0x0 0x3a00000>;
 		reg-names = "secapp-region";
 		memory-region = <&umi_qseecom_mem>;
+		qseecom_mem = <&umi_qseecom_mem>;
+		qseecom_ta_mem = <&umi_qseecom_ta_mem>;
+		qcom,no-user-contig-mem-support;
 		qcom,hlos-num-ce-hw-instances = <1>;
 		qcom,hlos-ce-hw-instance = <0>;
 		qcom,qsee-ce-hw-instance = <0>;
