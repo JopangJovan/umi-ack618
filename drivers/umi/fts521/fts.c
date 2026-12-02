@@ -3769,6 +3769,7 @@ static int fts_probe(struct spi_device *client)
 	if (retval < 0) {
 		logError(1, "%s ERROR: %s: Failed to get regulators\n", tag,
 			 __func__);
+		error = retval;
 		goto ProbeErrorExit_1;
 	}
 
@@ -3776,6 +3777,7 @@ static int fts_probe(struct spi_device *client)
 	if (retval < 0) {
 		logError(1, "%s %s: ERROR Failed to enable regulators\n", tag,
 			 __func__);
+		error = retval;
 		goto ProbeErrorExit_2;
 	}
 
@@ -3784,6 +3786,7 @@ static int fts_probe(struct spi_device *client)
 	if (retval < 0) {
 		logError(1, "%s %s: ERROR Failed to set up GPIO's\n", tag,
 			 __func__);
+		error = retval;
 		goto ProbeErrorExit_2;
 	}
 
@@ -4010,6 +4013,7 @@ ProbeErrorExit_2:
 	fts_get_reg(info, false);
 
 ProbeErrorExit_1:
+	dev_set_drvdata(&client->dev, NULL);
 	kfree(info);
 
 ProbeErrorExit_0:
