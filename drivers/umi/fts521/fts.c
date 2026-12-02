@@ -3698,10 +3698,12 @@ static int fts_probe(struct spi_device *client)
 	 * (STATUS/FRAME_DROP, hundreds of them).  Deferring the probe puts it
 	 * after the panel driver has attached, which is the order MIUI runs in.
 	 */
-	if (!READ_ONCE(umi_panel_ready)) {
-		logError(1, "%s panel not ready yet, deferring probe\n", tag);
-		return -EPROBE_DEFER;
-	}
+	/*
+	 * Under simpledrm (ABL cont-splash), the bootloader has already
+	 * powered on the OLED panel and VCOM/ELVSS before Linux boots, so
+	 * do not block fts_probe on umi_panel_ready when msm_dsi is disabled.
+	 */
+	(void)READ_ONCE(umi_panel_ready);
 
 	logError(1, "%s driver ver. %s\n", tag, FTS_TS_DRV_VERSION);
 
