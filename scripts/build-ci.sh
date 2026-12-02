@@ -15,17 +15,20 @@ export CCACHE_NOHASHDIR=1
 export CCACHE_SLOPPINESS="file_macro,time_macros,include_file_mtime,include_file_ctime"
 ccache -z || true
 
-echo "=== Installing umi DTS + DTBO stubs ==="
-cp "$REPO_ROOT/dts/sm8250-xiaomi-umi-min-common.dtsi" "$DTS_DIR/"
+echo "=== Installing QSEECOM + shmbridge + /dev/ion shim ==="
+SRC="$SRC" bash "$REPO_ROOT/scripts/install-qseecom.sh"
+
+echo "=== Installing umi Android DTS (/soc + ICE + QSEECOM + DTBO stubs) ==="
+cp "$DTS_DIR/sm8250.dtsi" "$DTS_DIR/sm8250-android-soc.dtsi"
+sed -i 's/^	soc: soc@0 {/	soc: soc {/' "$DTS_DIR/sm8250-android-soc.dtsi"
+sed 's|#include "sm8250.dtsi"|#include "sm8250-android-soc.dtsi"|' \
+  "$REPO_ROOT/dts/sm8250-xiaomi-umi-min-common.dtsi" > "$DTS_DIR/sm8250-xiaomi-umi-android-common.dtsi"
 cp "$REPO_ROOT/dts/umi-dtbo-stubs.dtsi" "$DTS_DIR/"
 cp "$REPO_ROOT/dts/sm8250-xiaomi-umi-ack618.dts" "$DTS_DIR/"
-cp "$REPO_ROOT/dts/sm8250-xiaomi-umi-ack618-noufs.dts" "$DTS_DIR/"
 
-for dtb in sm8250-xiaomi-umi-ack618.dtb sm8250-xiaomi-umi-ack618-noufs.dtb; do
-  if ! grep -q "$dtb" "$DTS_DIR/Makefile"; then
-    echo "dtb-\$(CONFIG_ARCH_QCOM) += $dtb" >> "$DTS_DIR/Makefile"
-  fi
-done
+if ! grep -q "sm8250-xiaomi-umi-ack618.dtb" "$DTS_DIR/Makefile"; then
+  echo 'dtb-$(CONFIG_ARCH_QCOM) += sm8250-xiaomi-umi-ack618.dtb' >> "$DTS_DIR/Makefile"
+fi
 
 echo "=== Configuring ACK 6.18 (gki_defconfig + umi-ack618.fragment) ==="
 mkdir -p "$OUT" "$DIST"
@@ -33,16 +36,14 @@ make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
 "$SRC/scripts/kconfig/merge_config.sh" -m -O "$OUT" "$OUT/.config" "$REPO_ROOT/umi-ack618.fragment"
 make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
 
-echo "=== Verifying key USB bring-up configs ==="
-grep -E "^CONFIG_(DEVTMPFS|USB_DWC3_GADGET|USB_G_SERIAL|SCSI_UFS_QCOM|DRM_SIMPLEDRM|QCOM_WDT)=" "$OUT/.config" | sort
+echo "=== Verifying key Phase 2 configs ==="
+grep -E "^CONFIG_(DEVTMPFS|USB_DWC3_GADGET|USB_CONFIGFS_F_FS|SCSI_UFS_QCOM|QCOM_INLINE_CRYPTO_ENGINE|QCOM_TZMEM|DRM_SIMPLEDRM|QCOM_WDT)=" "$OUT/.config" | sort
 
-echo "=== Building DTBs (with -@ for __symbols__ so ABL dtbo applies) ==="
+echo "=== Building DTB (with -@ for __symbols__ so ABL dtbo applies) ==="
 make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 DTC_FLAGS="-@" \
-  qcom/sm8250-xiaomi-umi-ack618.dtb \
-  qcom/sm8250-xiaomi-umi-ack618-noufs.dtb
+  qcom/sm8250-xiaomi-umi-ack618.dtb
 
 cp "$OUT/arch/arm64/boot/dts/qcom/sm8250-xiaomi-umi-ack618.dtb" "$DIST/"
-cp "$OUT/arch/arm64/boot/dts/qcom/sm8250-xiaomi-umi-ack618-noufs.dtb" "$DIST/"
 cp "$OUT/.config" "$DIST/effective.config"
 
 if [ "${DTB_ONLY:-0}" != "1" ]; then

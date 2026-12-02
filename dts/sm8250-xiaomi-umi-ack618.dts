@@ -1,18 +1,60 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * Xiaomi Mi 10 (umi / SM8250 / kona) — Working Phase 1 ACK 6.18 DTS
- * Verified on hardware: 8 CPUs, 7.5 GB RAM, UFS 3.0 (124 partitions),
- * USB DWC3 (a600000.usb), simpledrm fbcon, ABL stock dtbo compatible.
+ * Xiaomi Mi 10 (umi / SM8250 / kona) — Phase 2 ACK 6.18 Android DTS
+ * Includes: /soc path rename (via build-ci.sh), 8 CPUs (no PSCI power-collapse),
+ * UFS 3.0 + hardware ICE (crypto@1d90000), USB DWC3 (a600000.usb),
+ * QSEECOM (/dev/qseecom), simpledrm fbcon, ABL stock dtbo stubs.
  */
 
 /dts-v1/;
 
-#include "sm8250-xiaomi-umi-min-common.dtsi"
+#include "sm8250-xiaomi-umi-android-common.dtsi"
 #include "umi-dtbo-stubs.dtsi"
 
 / {
 	model = "Xiaomi Mi 10 (umi) ACK 6.18";
 	compatible = "xiaomi,umi", "qcom,sm8250";
+
+	reserved-memory {
+		umi_qseecom_mem: qseecom_region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1400000>;
+		};
+	};
+};
+
+&soc {
+	ice: crypto@1d90000 {
+		compatible = "qcom,sm8250-inline-crypto-engine",
+			     "qcom,inline-crypto-engine";
+		reg = <0 0x01d90000 0 0x8000>;
+		clocks = <&gcc GCC_UFS_PHY_ICE_CORE_CLK>,
+			 <&gcc GCC_UFS_PHY_AHB_CLK>;
+		clock-names = "core", "iface";
+		power-domains = <&gcc UFS_PHY_GDSC>;
+	};
+
+	qseecom@82400000 {
+		compatible = "qcom,qseecom";
+		reg = <0x0 0x82400000 0x0 0x3a00000>;
+		reg-names = "secapp-region";
+		memory-region = <&umi_qseecom_mem>;
+		qcom,hlos-num-ce-hw-instances = <1>;
+		qcom,hlos-ce-hw-instance = <0>;
+		qcom,qsee-ce-hw-instance = <0>;
+		qcom,disk-encrypt-pipe-pair = <2>;
+		qcom,no-clock-support;
+		qcom,appsbl-qseecom-support;
+		qcom,commonlib64-loaded-by-uefi;
+		qcom,qsee-reentrancy-support = <2>;
+	};
+};
+
+&ufs_mem_hc {
+	qcom,ice = <&ice>;
 };
 
 /* Remove PSCI rail/cluster power-collapse states while keeping cluster_pd alive for apps_rsc */
