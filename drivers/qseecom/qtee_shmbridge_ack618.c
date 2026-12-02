@@ -34,7 +34,7 @@ static struct gen_pool *qtee_get_pool(void)
 {
 	struct device *dev;
 	struct gen_pool *pool;
-	size_t try_sizes[] = { SZ_16M, SZ_8M, SZ_4M };
+	size_t try_sizes[] = { SZ_8M, SZ_4M };
 	int i, ret;
 
 	if (likely(READ_ONCE(qtee_gen_pool)))
@@ -61,7 +61,7 @@ static struct gen_pool *qtee_get_pool(void)
 	for (i = 0; i < ARRAY_SIZE(try_sizes); i++) {
 		qtee_pool_vaddr = dma_alloc_coherent(dev, try_sizes[i],
 						     &qtee_pool_paddr,
-						     GFP_KERNEL);
+						     GFP_KERNEL | __GFP_NOWARN);
 		if (qtee_pool_vaddr) {
 			qtee_pool_size = try_sizes[i];
 			break;
