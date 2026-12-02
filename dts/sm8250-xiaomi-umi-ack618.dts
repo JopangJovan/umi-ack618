@@ -85,9 +85,53 @@
 };
 
 &gpi_dma0 { status = "disabled"; };
-&gpi_dma1 { status = "disabled"; };
 &gpi_dma2 { status = "disabled"; };
 &qupv3_id_0 { status = "disabled"; };
 &qupv3_id_2 { status = "disabled"; };
 &pm8150b_typec { status = "disabled"; };
 &pm8150b_vbus { status = "disabled"; };
+
+/* --- Phase 3: TLMM NORTH reserved ranges (unlock GPIO12 panel reset) --- */
+&tlmm {
+	/delete-property/ gpio-reserved-ranges;
+	gpio-reserved-ranges = <28 4>, <40 4>;
+};
+
+/* --- Phase 3: Mainline DRM/MSM Display + Samsung 38_0c_0a OLED Panel --- */
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&vreg_l9a_1p2>;
+	status = "okay";
+};
+
+&mdss_dsi0_phy {
+	vdds-supply = <&vreg_l5a_0p88>;
+	status = "okay";
+};
+
+#include "xiaomi-umi-panels.dtsi"
+
+&mdss_dsi0 {
+	umi-panel@0 {
+		reset-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/* --- Phase 3: Adreno 650 GPU + GMU (firmware in /vendor/firmware/) --- */
+&gmu {
+	status = "okay";
+};
+
+&gpu {
+	status = "okay";
+
+	zap-shader {
+		firmware-name = "a650_zap.mdt";
+	};
+};
+
+/* --- Phase 3: ST FTS Touchscreen on i2c13 (qupv3_id_1 + gpi_dma1) --- */
+#include "sm8250-xiaomi-umi-touch.dtsi"

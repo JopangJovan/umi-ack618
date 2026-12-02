@@ -21,13 +21,24 @@ SRC="$SRC" bash "$REPO_ROOT/scripts/install-qseecom.sh"
 echo "=== Patching UFS legacy UFS_IOCTL_QUERY (0x5388) for librpmb.so ==="
 python3 "$REPO_ROOT/scripts/patch-ufs-ioctl.py" "$SRC/drivers/ufs/core/ufshcd.c"
 
-echo "=== Installing umi Android DTS (/soc + ICE + QSEECOM + DTBO stubs) ==="
+echo "=== Installing Phase 3 umi Panel, Touch, and SM8250 GPI DMA EE offset ==="
+python3 "$REPO_ROOT/scripts/gpi-sm8250-ee-offset.py" "$SRC/drivers/dma/qcom/gpi.c"
+cp "$REPO_ROOT/drivers/umi/panel-xiaomi-umi.c" "$SRC/drivers/gpu/drm/panel/"
+cp "$REPO_ROOT/drivers/umi/fts-umi.c" "$SRC/drivers/input/touchscreen/"
+grep -q "panel-xiaomi-umi.o" "$SRC/drivers/gpu/drm/panel/Makefile" || \
+  echo 'obj-$(CONFIG_DRM_MIPI_DSI) += panel-xiaomi-umi.o' >> "$SRC/drivers/gpu/drm/panel/Makefile"
+grep -q "fts-umi.o" "$SRC/drivers/input/touchscreen/Makefile" || \
+  echo 'obj-$(CONFIG_INPUT_TOUCHSCREEN) += fts-umi.o' >> "$SRC/drivers/input/touchscreen/Makefile"
+
+echo "=== Installing umi Android DTS (/soc + ICE + QSEECOM + DRM + GPU + Touch) ==="
 cp "$DTS_DIR/sm8250.dtsi" "$DTS_DIR/sm8250-android-soc.dtsi"
 sed -i 's/^	soc: soc@0 {/	soc: soc {/' "$DTS_DIR/sm8250-android-soc.dtsi"
 sed -i 's/usb_1_dwc3: usb@a600000 {/usb_1_dwc3: dwc3@a600000 {/' "$DTS_DIR/sm8250-android-soc.dtsi"
 sed 's|#include "sm8250.dtsi"|#include "sm8250-android-soc.dtsi"|' \
   "$REPO_ROOT/dts/sm8250-xiaomi-umi-min-common.dtsi" > "$DTS_DIR/sm8250-xiaomi-umi-android-common.dtsi"
 cp "$REPO_ROOT/dts/umi-dtbo-stubs.dtsi" "$DTS_DIR/"
+cp "$REPO_ROOT/dts/xiaomi-umi-panels.dtsi" "$DTS_DIR/"
+cp "$REPO_ROOT/dts/sm8250-xiaomi-umi-touch.dtsi" "$DTS_DIR/"
 cp "$REPO_ROOT/dts/sm8250-xiaomi-umi-ack618.dts" "$DTS_DIR/"
 
 if ! grep -q "sm8250-xiaomi-umi-ack618.dtb" "$DTS_DIR/Makefile"; then
