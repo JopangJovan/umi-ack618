@@ -24,6 +24,7 @@ python3 "$REPO_ROOT/scripts/patch-ufs-ioctl.py" "$SRC/drivers/ufs/core/ufshcd.c"
 echo "=== Installing Phase 3 umi Panel, Touch (fts521), UBWC kona match, and SM8250 GPI DMA EE offset ==="
 python3 "$REPO_ROOT/scripts/gpi-sm8250-ee-offset.py" "$SRC/drivers/dma/qcom/gpi.c"
 python3 "$REPO_ROOT/scripts/patch-dsi-debug.py" "$SRC/drivers/gpu/drm/msm/dsi/dsi_host.c"
+python3 "$REPO_ROOT/scripts/patch-simpledrm-abgr.py" "$SRC"
 python3 - "$SRC/drivers/soc/qcom/ubwc_config.c" << 'PYEOF'
 import sys
 from pathlib import Path
