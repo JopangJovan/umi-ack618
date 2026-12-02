@@ -41,15 +41,17 @@ make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 DTC_FLAGS="-@" \
   qcom/sm8250-xiaomi-umi-ack618.dtb \
   qcom/sm8250-xiaomi-umi-ack618-noufs.dtb
 
-echo "=== Building Image.gz (-j$(nproc)) ==="
-make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-  CC="ccache clang" HOSTCC="ccache clang" \
-  -j"$(nproc)" Image.gz
-
-cp "$OUT/arch/arm64/boot/Image.gz" "$DIST/Image.gz"
 cp "$OUT/arch/arm64/boot/dts/qcom/sm8250-xiaomi-umi-ack618.dtb" "$DIST/"
 cp "$OUT/arch/arm64/boot/dts/qcom/sm8250-xiaomi-umi-ack618-noufs.dtb" "$DIST/"
 cp "$OUT/.config" "$DIST/effective.config"
+
+if [ "${DTB_ONLY:-0}" != "1" ]; then
+  echo "=== Building Image.gz (-j$(nproc)) ==="
+  make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+    CC="ccache clang" HOSTCC="ccache clang" \
+    -j"$(nproc)" Image.gz
+  cp "$OUT/arch/arm64/boot/Image.gz" "$DIST/Image.gz"
+fi
 
 ccache -s || true
 ls -lh "$DIST"

@@ -1,18 +1,16 @@
 name: Build ACK 6.18 for Xiaomi Mi 10 (umi)
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
     inputs:
       ack_branch:
         description: 'AOSP ACK 6.18 branch'
         required: false
         default: 'android17-6.18-lts'
-      usb_g_serial:
-        description: 'Enable built-in g_serial USB CDC-ACM gadget for bring-up'
+      dtb_only:
+        description: 'Build DTBs only (~1 min)'
         type: boolean
-        default: true
+        default: false
 
 jobs:
   build:
@@ -35,11 +33,21 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-ack618-${{ github.sha }}
+          key: ccache-ack618-v2-${{ hashFiles('umi-ack618.fragment') }}-${{ github.sha }}
           restore-keys: |
+            ccache-ack618-v2-${{ hashFiles('umi-ack618.fragment') }}-
+            ccache-ack618-v2-
             ccache-ack618-
 
+      - name: Cache ACK 6.18 source tree
+        id: cache-src
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ack-6.18
+          key: ack-src-${{ inputs.ack_branch || 'android17-6.18-lts' }}-v1
+
       - name: Shallow-clone AOSP ACK 6.18
+        if: steps.cache-src.outputs.cache-hit != 'true'
         env:
           ACK_BRANCH: ${{ inputs.ack_branch || 'android17-6.18-lts' }}
         run: |
@@ -51,7 +59,10 @@ jobs:
         env:
           SRC: ${{ runner.temp }}/ack-6.18
           OUT: ${{ runner.temp }}/out-umi
-          USB_G_SERIAL: ${{ inputs.usb_g_serial != false && '1' || '0' }}
+          DTB_ONLY: ${{ inputs.dtb_only == true && '1' || '0' }}
+          KBUILD_BUILD_TIMESTAMP: "Thu Jan 01 00:00:00 UTC 1970"
+          KBUILD_BUILD_USER: "ci"
+          KBUILD_BUILD_HOST: "umi"
         run: bash scripts/build-ci.sh
 
       - name: Upload kernel & DTB artifacts
@@ -59,7 +70,5 @@ jobs:
         with:
           name: umi-ack618-${{ github.run_number }}
           path: |
-            dist/Image.gz
-            dist/*.dtb
-            dist/effective.config
+            dist/*
           retention-days: 14

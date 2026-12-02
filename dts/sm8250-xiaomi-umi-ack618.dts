@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Xiaomi Mi 10 (umi / SM8250 / kona) — Working Phase 1 ACK 6.18 DTS
+ * Verified on hardware: 8 CPUs, 7.5 GB RAM, UFS 3.0 (124 partitions),
+ * USB DWC3 (a600000.usb), simpledrm fbcon, ABL stock dtbo compatible.
+ */
+
 /dts-v1/;
 
 #include "sm8250-xiaomi-umi-min-common.dtsi"
@@ -9,7 +15,26 @@
 	compatible = "xiaomi,umi", "qcom,sm8250";
 };
 
+/* Remove PSCI rail/cluster power-collapse states while keeping cluster_pd alive for apps_rsc */
+&cpu_pd0 { /delete-property/ domain-idle-states; };
+&cpu_pd1 { /delete-property/ domain-idle-states; };
+&cpu_pd2 { /delete-property/ domain-idle-states; };
+&cpu_pd3 { /delete-property/ domain-idle-states; };
+&cpu_pd4 { /delete-property/ domain-idle-states; };
+&cpu_pd5 { /delete-property/ domain-idle-states; };
+&cpu_pd6 { /delete-property/ domain-idle-states; };
+&cpu_pd7 { /delete-property/ domain-idle-states; };
+&cluster_pd { /delete-property/ domain-idle-states; };
+
 &uart6 {
 	status = "disabled";
 	/delete-node/ bluetooth;
 };
+
+&gpi_dma0 { status = "disabled"; };
+&gpi_dma1 { status = "disabled"; };
+&gpi_dma2 { status = "disabled"; };
+&qupv3_id_0 { status = "disabled"; };
+&qupv3_id_2 { status = "disabled"; };
+&pm8150b_typec { status = "disabled"; };
+&pm8150b_vbus { status = "disabled"; };
