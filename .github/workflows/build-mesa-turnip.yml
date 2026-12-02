@@ -1,0 +1,77 @@
+name: Build Mesa Turnip (MSM DRM) for umi ACK 6.18
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-turnip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            meson ninja-build pkg-config ccache \
+            python3-mako python3-yaml patchelf \
+            bison flex glslang-tools
+
+      - name: Clone Mesa (shallow)
+        run: |
+          git clone --depth=1 https://gitlab.freedesktop.org/mesa/mesa.git mesa
+
+      - name: Download Android NDK r27c
+        run: |
+          wget -q https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+          unzip -q android-ndk-r27c-linux.zip
+          echo "ANDROID_NDK_HOME=$PWD/android-ndk-r27c" >> "$GITHUB_ENV"
+
+      - name: Configure and compile Mesa Turnip (msm KMD)
+        run: |
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          NDK_SYS="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          cat <<EOF > android-cross.txt
+          [binaries]
+          ar = '$NDK_BIN/llvm-ar'
+          c = ['$NDK_BIN/aarch64-linux-android35-clang', '--sysroot=$NDK_SYS']
+          cpp = ['$NDK_BIN/aarch64-linux-android35-clang++', '--sysroot=$NDK_SYS']
+          c_ld = 'lld'
+          cpp_ld = 'lld'
+          strip = '$NDK_BIN/llvm-strip'
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+          [built-in options]
+          c_link_args = ['-static-libstdc++']
+          cpp_link_args = ['-static-libstdc++']
+          EOF
+
+          meson setup build mesa \
+            --cross-file android-cross.txt \
+            -Dbuildtype=release \
+            -Dplatforms=android \
+            -Dplatform-sdk-version=35 \
+            -Dandroid-stub=true \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=freedreno \
+            -Dfreedreno-kmds=msm \
+            -Degl=disabled \
+            -Dglx=disabled \
+            -Dllvm=disabled \
+            -Dzstd=disabled \
+            -Dwerror=false
+
+          ninja -C build -j"$(nproc)" src/freedreno/vulkan/libvulkan_freedreno.so
+
+          mkdir -p dist
+          cp build/src/freedreno/vulkan/libvulkan_freedreno.so dist/vulkan.freedreno.so
+          patchelf --set-soname vulkan.freedreno.so dist/vulkan.freedreno.so
+          ls -lh dist/vulkan.freedreno.so
+
+      - name: Upload Turnip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesa-turnip-msm-arm64
+          path: dist/vulkan.freedreno.so
+          retention-days: 7
