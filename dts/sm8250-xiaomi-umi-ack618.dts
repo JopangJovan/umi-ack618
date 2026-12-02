@@ -116,6 +116,7 @@
 
 &mdss_dsi0 {
 	umi-panel@0 {
+		reset-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
 		disprate-gpios = <&tlmm 50 0>;
 	};
 };
