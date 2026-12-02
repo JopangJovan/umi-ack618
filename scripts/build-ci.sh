@@ -21,14 +21,29 @@ SRC="$SRC" bash "$REPO_ROOT/scripts/install-qseecom.sh"
 echo "=== Patching UFS legacy UFS_IOCTL_QUERY (0x5388) for librpmb.so ==="
 python3 "$REPO_ROOT/scripts/patch-ufs-ioctl.py" "$SRC/drivers/ufs/core/ufshcd.c"
 
-echo "=== Installing Phase 3 umi Panel, Touch, and SM8250 GPI DMA EE offset ==="
+echo "=== Installing Phase 3 umi Panel, Touch (fts521), UBWC kona match, and SM8250 GPI DMA EE offset ==="
 python3 "$REPO_ROOT/scripts/gpi-sm8250-ee-offset.py" "$SRC/drivers/dma/qcom/gpi.c"
+python3 - "$SRC/drivers/soc/qcom/ubwc_config.c" << 'PYEOF'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+s = p.read_text()
+if '"qcom,kona"' not in s:
+    s = s.replace(
+        '\t{ .compatible = "qcom,sm8250", .data = &sm8250_data, },\n',
+        '\t{ .compatible = "qcom,sm8250", .data = &sm8250_data, },\n\t{ .compatible = "qcom,kona", .data = &sm8250_data, },\n',
+        1,
+    )
+    p.write_text(s)
+    print("Patched ubwc_config.c with qcom,kona -> sm8250_data")
+PYEOF
 cp "$REPO_ROOT/drivers/umi/panel-xiaomi-umi.c" "$SRC/drivers/gpu/drm/panel/"
-cp "$REPO_ROOT/drivers/umi/fts-umi.c" "$SRC/drivers/input/touchscreen/"
+rm -rf "$SRC/drivers/input/touchscreen/fts521"
+cp -r "$REPO_ROOT/drivers/umi/fts521" "$SRC/drivers/input/touchscreen/fts521"
 grep -q "panel-xiaomi-umi.o" "$SRC/drivers/gpu/drm/panel/Makefile" || \
   echo 'obj-$(CONFIG_DRM_MIPI_DSI) += panel-xiaomi-umi.o' >> "$SRC/drivers/gpu/drm/panel/Makefile"
-grep -q "fts-umi.o" "$SRC/drivers/input/touchscreen/Makefile" || \
-  echo 'obj-$(CONFIG_INPUT_TOUCHSCREEN) += fts-umi.o' >> "$SRC/drivers/input/touchscreen/Makefile"
+grep -q "fts521/" "$SRC/drivers/input/touchscreen/Makefile" || \
+  echo 'obj-$(CONFIG_INPUT_TOUCHSCREEN) += fts521/' >> "$SRC/drivers/input/touchscreen/Makefile"
 
 echo "=== Installing umi Android DTS (/soc + ICE + QSEECOM + DRM + GPU + Touch) ==="
 cp "$DTS_DIR/sm8250.dtsi" "$DTS_DIR/sm8250-android-soc.dtsi"
