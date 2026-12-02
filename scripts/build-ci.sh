@@ -24,6 +24,7 @@ python3 "$REPO_ROOT/scripts/patch-ufs-ioctl.py" "$SRC/drivers/ufs/core/ufshcd.c"
 echo "=== Installing umi Android DTS (/soc + ICE + QSEECOM + DTBO stubs) ==="
 cp "$DTS_DIR/sm8250.dtsi" "$DTS_DIR/sm8250-android-soc.dtsi"
 sed -i 's/^	soc: soc@0 {/	soc: soc {/' "$DTS_DIR/sm8250-android-soc.dtsi"
+sed -i 's/usb_1_dwc3: usb@a600000 {/usb_1_dwc3: dwc3@a600000 {/' "$DTS_DIR/sm8250-android-soc.dtsi"
 sed 's|#include "sm8250.dtsi"|#include "sm8250-android-soc.dtsi"|' \
   "$REPO_ROOT/dts/sm8250-xiaomi-umi-min-common.dtsi" > "$DTS_DIR/sm8250-xiaomi-umi-android-common.dtsi"
 cp "$REPO_ROOT/dts/umi-dtbo-stubs.dtsi" "$DTS_DIR/"
