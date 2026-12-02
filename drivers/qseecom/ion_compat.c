@@ -354,6 +354,20 @@ static struct miscdevice ion_compat_misc = {
 	.mode  = 0666,
 };
 
+/*
+ * Expose /sys/class/kgsl/kgsl-3d0/gpu_model so Qualcomm vendor libadreno_utils
+ * (used by qdgralloc) identifies Adreno 650v2 without /dev/kgsl-3d0.
+ */
+static struct class *kgsl_compat_class;
+static struct device *kgsl_compat_dev;
+
+static ssize_t gpu_model_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "Adreno650v2\n");
+}
+static DEVICE_ATTR_RO(gpu_model);
+
 static int __init ion_compat_init(void)
 {
 	int ret;
@@ -364,12 +378,29 @@ static int __init ion_compat_init(void)
 
 	ion_compat_dev = ion_compat_misc.this_device;
 	dma_coerce_mask_and_coherent(ion_compat_dev, DMA_BIT_MASK(32));
-	pr_info("ion_compat: registered /dev/ion shim (paged system heap + coherent TZ/DSP heaps)\n");
+
+	kgsl_compat_class = class_create("kgsl");
+	if (!IS_ERR(kgsl_compat_class)) {
+		kgsl_compat_dev = device_create(kgsl_compat_class, NULL,
+						MKDEV(0, 0), NULL, "kgsl-3d0");
+		if (!IS_ERR(kgsl_compat_dev)) {
+			if (device_create_file(kgsl_compat_dev, &dev_attr_gpu_model))
+				pr_warn("ion_compat: failed to create kgsl-3d0/gpu_model\n");
+		}
+	}
+
+	pr_info("ion_compat: registered /dev/ion shim + /sys/class/kgsl/kgsl-3d0/gpu_model\n");
 	return 0;
 }
 
 static void __exit ion_compat_exit(void)
 {
+	if (!IS_ERR_OR_NULL(kgsl_compat_dev)) {
+		device_remove_file(kgsl_compat_dev, &dev_attr_gpu_model);
+		device_destroy(kgsl_compat_class, MKDEV(0, 0));
+	}
+	if (!IS_ERR_OR_NULL(kgsl_compat_class))
+		class_destroy(kgsl_compat_class);
 	misc_deregister(&ion_compat_misc);
 }
 
