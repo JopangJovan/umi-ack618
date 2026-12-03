@@ -44,6 +44,8 @@ cp "$REPO_ROOT/drivers/umi/pm8150b-battery.c" "$SRC/drivers/power/supply/"
 cp "$REPO_ROOT/drivers/umi/qca6390-btpower.c" "$SRC/drivers/bluetooth/"
 cp "$REPO_ROOT/drivers/umi/aw8697-haptic.c" "$SRC/drivers/input/misc/"
 cp "$REPO_ROOT/drivers/umi/nq-nci.c" "$SRC/drivers/misc/"
+cp "$REPO_ROOT/drivers/umi/goodix-fp.c" "$SRC/drivers/misc/"
+python3 "$REPO_ROOT/scripts/patch-fastrpc-compat.py" "$SRC/drivers/misc/fastrpc.c"
 python3 "$REPO_ROOT/scripts/patch-sm8250-cs35l41.py" "$SRC/sound/soc/qcom/sm8250.c"
 python3 "$REPO_ROOT/scripts/patch-q6asm-period.py" "$SRC/sound/soc/qcom/qdsp6/q6asm-dai.c"
 rm -rf "$SRC/drivers/input/touchscreen/fts521"
@@ -58,6 +60,8 @@ grep -q "aw8697-haptic.o" "$SRC/drivers/input/misc/Makefile" || \
   echo 'obj-$(CONFIG_INPUT_FF_MEMLESS) += aw8697-haptic.o' >> "$SRC/drivers/input/misc/Makefile"
 grep -q "nq-nci.o" "$SRC/drivers/misc/Makefile" || \
   echo 'obj-y += nq-nci.o' >> "$SRC/drivers/misc/Makefile"
+grep -q "goodix-fp.o" "$SRC/drivers/misc/Makefile" || \
+  echo 'obj-y += goodix-fp.o' >> "$SRC/drivers/misc/Makefile"
 grep -q "fts521/" "$SRC/drivers/input/touchscreen/Makefile" || \
   echo 'obj-$(CONFIG_INPUT_TOUCHSCREEN) += fts521/' >> "$SRC/drivers/input/touchscreen/Makefile"
 python3 - "$SRC/drivers/clk/qcom/dispcc-sm8250.c" << 'PYEOF'
@@ -65,11 +69,13 @@ import sys
 from pathlib import Path
 p = Path(sys.argv[1])
 s = p.read_text()
-old = '\t\t.name = "disp_cc_mdss_byte0_clk_src",\n\t\t.parent_data = disp_cc_parent_data_2,\n\t\t.num_parents = ARRAY_SIZE(disp_cc_parent_data_2),\n\t\t.flags = CLK_SET_RATE_PARENT,'
-new = '\t\t.name = "disp_cc_mdss_byte0_clk_src",\n\t\t.parent_data = disp_cc_parent_data_2,\n\t\t.num_parents = ARRAY_SIZE(disp_cc_parent_data_2),\n\t\t.flags = CLK_SET_RATE_PARENT | CLK_OPS_PARENT_ENABLE,'
-if old in s:
-    p.write_text(s.replace(old, new, 1))
-    print("Patched dispcc-sm8250.c: disp_cc_mdss_byte0_clk_src CLK_OPS_PARENT_ENABLE")
+for clk in ("disp_cc_mdss_byte0_clk_src", "disp_cc_mdss_pclk0_clk_src"):
+    old = f'\t\t.name = "{clk}",\n\t\t.parent_data = disp_cc_parent_data_2,\n\t\t.num_parents = ARRAY_SIZE(disp_cc_parent_data_2),\n\t\t.flags = CLK_SET_RATE_PARENT,'
+    new = f'\t\t.name = "{clk}",\n\t\t.parent_data = disp_cc_parent_data_2,\n\t\t.num_parents = ARRAY_SIZE(disp_cc_parent_data_2),\n\t\t.flags = CLK_SET_RATE_PARENT | CLK_OPS_PARENT_ENABLE,'
+    if old in s:
+        s = s.replace(old, new, 1)
+        print(f"Patched dispcc-sm8250.c: {clk} CLK_OPS_PARENT_ENABLE")
+p.write_text(s)
 PYEOF
 
 echo "=== Installing umi Android DTS (/soc + ICE + QSEECOM + DRM + GPU + Touch) ==="

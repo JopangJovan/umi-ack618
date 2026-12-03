@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Goodix Optical Fingerprint on Display (FOD) + Xiaomi Touch FOD bridge
+ * for Xiaomi Mi 10 (umi) on ACK 6.18.
+ *
+ * Exposes:
+ *   - /dev/goodix_fp     (GF_IOC_* ioctls + Netlink 25 IRQ events)
+ *   - /dev/xiaomi-touch  (0x5400 mode/value ioctl for fod-touchcmd)
+ */
+
+#include <linux/delay.h>
+#include <linux/fs.h>
+#include <linux/gpio/consumer.h>
+#include <linux/interrupt.h>
+#include <linux/miscdevice.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/netlink.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
+#include <linux/skbuff.h>
+#include <linux/uaccess.h>
+#include <net/sock.h>
+
+#define NETLINK_GOODIX          25
+#define GF_NET_EVENT_IRQ        1
+
+#define GF_IOC_MAGIC            'g'
+#define GF_IOC_INIT             _IOR(GF_IOC_MAGIC, 0, u8)
+#define GF_IOC_EXIT             _IO(GF_IOC_MAGIC, 1)
+#define GF_IOC_RESET            _IO(GF_IOC_MAGIC, 2)
+#define GF_IOC_ENABLE_IRQ       _IO(GF_IOC_MAGIC, 3)
+#define GF_IOC_DISABLE_IRQ      _IO(GF_IOC_MAGIC, 4)
+#define GF_IOC_ENABLE_SPI_CLK   _IOW(GF_IOC_MAGIC, 5, u32)
+#define GF_IOC_DISABLE_SPI_CLK  _IO(GF_IOC_MAGIC, 6)
+#define GF_IOC_ENABLE_POWER     _IO(GF_IOC_MAGIC, 7)
+#define GF_IOC_DISABLE_POWER    _IO(GF_IOC_MAGIC, 8)
+#define GF_IOC_ENTER_SLEEP_MODE _IO(GF_IOC_MAGIC, 11)
+#define GF_IOC_GET_FW_INFO      _IOR(GF_IOC_MAGIC, 12, u8)
+#define GF_IOC_REMOVE           _IO(GF_IOC_MAGIC, 13)
+#define GF_IOC_CHIP_READY       _IO(GF_IOC_MAGIC, 14)
+
+struct goodix_fp_dev {
+	struct device *dev;
+	struct miscdevice misc;
+	struct miscdevice touch_misc;
+	struct gpio_desc *pwr_gpio;
+	struct gpio_desc *reset_gpio;
+	struct gpio_desc *irq_gpio;
+	int irq;
+	bool irq_enabled;
+	struct sock *nl_sk;
+	u32 nl_pid;
+	struct mutex lock;
+};
+
+static struct goodix_fp_dev *g_fp;
+
+static void goodix_nl_send(struct goodix_fp_dev *fp, u8 msg_type)
+{
+	struct sk_buff *skb;
+	struct nlmsghdr *nlh;
+	u32 pid = READ_ONCE(fp->nl_pid);
+
+	if (!fp->nl_sk || !pid)
+		return;
+
+	skb = nlmsg_new(1, GFP_ATOMIC);
+	if (!skb)
+		return;
+
+	nlh = nlmsg_put(skb, 0, 0, NLMSG_DONE, 1, 0);
+	if (!nlh) {
+		kfree_skb(skb);
+		return;
+	}
+	*(u8 *)nlmsg_data(nlh) = msg_type;
+	nlmsg_unicast(fp->nl_sk, skb, pid);
+}
+
+static void goodix_nl_recv(struct sk_buff *skb)
+{
+	struct nlmsghdr *nlh;
+
+	if (!g_fp || !skb || skb->len < nlmsg_total_size(0))
+		return;
+
+	nlh = nlmsg_hdr(skb);
+	if (nlh->nlmsg_pid)
+		WRITE_ONCE(g_fp->nl_pid, nlh->nlmsg_pid);
+}
+
+static irqreturn_t goodix_irq_handler(int irq, void *data)
+{
+	struct goodix_fp_dev *fp = data;
+
+	goodix_nl_send(fp, GF_NET_EVENT_IRQ);
+	return IRQ_HANDLED;
+}
+
+static void goodix_hw_reset(struct goodix_fp_dev *fp, u32 delay_ms)
+{
+	if (!fp->reset_gpio)
+		return;
+
+	gpiod_set_value_cansleep(fp->reset_gpio, 0);
+	usleep_range(3000, 4000);
+	gpiod_set_value_cansleep(fp->reset_gpio, 1);
+	if (delay_ms)
+		msleep(delay_ms);
+}
+
+static long goodix_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	struct goodix_fp_dev *fp = container_of(filp->private_data,
+						struct goodix_fp_dev, misc);
+	u8 netlink_route = NETLINK_GOODIX;
+	u8 fw_info = 0;
+
+	if (_IOC_TYPE(cmd) != GF_IOC_MAGIC)
+		return -ENOTTY;
+
+	mutex_lock(&fp->lock);
+	switch (_IOC_NR(cmd)) {
+	case 0: /* GF_IOC_INIT */
+		if (arg && copy_to_user((void __user *)arg, &netlink_route, sizeof(netlink_route))) {
+			mutex_unlock(&fp->lock);
+			return -EFAULT;
+		}
+		break;
+	case 1: /* GF_IOC_EXIT */
+		WRITE_ONCE(fp->nl_pid, 0);
+		break;
+	case 2: /* GF_IOC_RESET */
+		goodix_hw_reset(fp, 5);
+		break;
+	case 3: /* GF_IOC_ENABLE_IRQ */
+		if (fp->irq > 0 && !fp->irq_enabled) {
+			enable_irq(fp->irq);
+			fp->irq_enabled = true;
+		}
+		break;
+	case 4: /* GF_IOC_DISABLE_IRQ */
+		if (fp->irq > 0 && fp->irq_enabled) {
+			disable_irq_nosync(fp->irq);
+			fp->irq_enabled = false;
+		}
+		break;
+	case 5: /* GF_IOC_ENABLE_SPI_CLK */
+	case 6: /* GF_IOC_DISABLE_SPI_CLK */
+	case 11: /* GF_IOC_ENTER_SLEEP_MODE */
+	case 13: /* GF_IOC_REMOVE */
+	case 14: /* GF_IOC_CHIP_READY */
+		break;
+	case 7: /* GF_IOC_ENABLE_POWER */
+		if (fp->pwr_gpio) {
+			gpiod_set_value_cansleep(fp->pwr_gpio, 1);
+			msleep(10);
+		}
+		break;
+	case 8: /* GF_IOC_DISABLE_POWER */
+		if (fp->pwr_gpio)
+			gpiod_set_value_cansleep(fp->pwr_gpio, 0);
+		break;
+	case 12: /* GF_IOC_GET_FW_INFO */
+		if (arg && copy_to_user((void __user *)arg, &fw_info, sizeof(fw_info))) {
+			mutex_unlock(&fp->lock);
+			return -EFAULT;
+		}
+		break;
+	default:
+		break;
+	}
+	mutex_unlock(&fp->lock);
+	return 0;
+}
+
+static const struct file_operations goodix_fops = {
+	.owner = THIS_MODULE,
+	.unlocked_ioctl = goodix_ioctl,
+	.compat_ioctl = goodix_ioctl,
+};
+
+/* Minimal /dev/xiaomi-touch bridge for ColorOS 17 fod-touchcmd */
+static long xiaomi_touch_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	return 0;
+}
+
+static const struct file_operations xiaomi_touch_fops = {
+	.owner = THIS_MODULE,
+	.unlocked_ioctl = xiaomi_touch_ioctl,
+	.compat_ioctl = xiaomi_touch_ioctl,
+};
+
+static int goodix_fp_probe(struct platform_device *pdev)
+{
+	struct goodix_fp_dev *fp;
+	struct netlink_kernel_cfg nl_cfg = {
+		.input = goodix_nl_recv,
+	};
+	int ret;
+
+	fp = devm_kzalloc(&pdev->dev, sizeof(*fp), GFP_KERNEL);
+	if (!fp)
+		return -ENOMEM;
+
+	fp->dev = &pdev->dev;
+	mutex_init(&fp->lock);
+
+	fp->pwr_gpio = devm_gpiod_get_optional(&pdev->dev, "pwr", GPIOD_OUT_HIGH);
+	if (IS_ERR(fp->pwr_gpio))
+		return PTR_ERR(fp->pwr_gpio);
+
+	fp->reset_gpio = devm_gpiod_get_optional(&pdev->dev, "reset", GPIOD_OUT_HIGH);
+	if (IS_ERR(fp->reset_gpio))
+		return PTR_ERR(fp->reset_gpio);
+
+	fp->irq_gpio = devm_gpiod_get_optional(&pdev->dev, "irq", GPIOD_IN);
+	if (IS_ERR(fp->irq_gpio))
+		return PTR_ERR(fp->irq_gpio);
+
+	if (fp->pwr_gpio) {
+		gpiod_set_value_cansleep(fp->pwr_gpio, 1);
+		msleep(10);
+	}
+	goodix_hw_reset(fp, 5);
+
+	g_fp = fp;
+	fp->nl_sk = netlink_kernel_create(&init_net, NETLINK_GOODIX, &nl_cfg);
+	if (!fp->nl_sk)
+		dev_warn(&pdev->dev, "failed to create netlink %d socket\n", NETLINK_GOODIX);
+
+	if (fp->irq_gpio) {
+		fp->irq = gpiod_to_irq(fp->irq_gpio);
+		if (fp->irq > 0) {
+			ret = devm_request_irq(&pdev->dev, fp->irq, goodix_irq_handler,
+					       IRQF_TRIGGER_RISING | IRQF_ONESHOT,
+					       "goodix_fp", fp);
+			if (ret) {
+				dev_warn(&pdev->dev, "request_irq(%d) failed: %d\n", fp->irq, ret);
+				fp->irq = -1;
+			} else {
+				disable_irq_nosync(fp->irq);
+				fp->irq_enabled = false;
+			}
+		}
+	}
+
+	fp->misc.minor = MISC_DYNAMIC_MINOR;
+	fp->misc.name = "goodix_fp";
+	fp->misc.fops = &goodix_fops;
+	ret = misc_register(&fp->misc);
+	if (ret)
+		return ret;
+
+	fp->touch_misc.minor = MISC_DYNAMIC_MINOR;
+	fp->touch_misc.name = "xiaomi-touch";
+	fp->touch_misc.fops = &xiaomi_touch_fops;
+	if (misc_register(&fp->touch_misc))
+		dev_warn(&pdev->dev, "failed to register /dev/xiaomi-touch\n");
+
+	platform_set_drvdata(pdev, fp);
+	dev_info(&pdev->dev, "Goodix FOD ready (/dev/goodix_fp, nl=%d, irq=%d)\n",
+		 NETLINK_GOODIX, fp->irq);
+	return 0;
+}
+
+static void goodix_fp_remove(struct platform_device *pdev)
+{
+	struct goodix_fp_dev *fp = platform_get_drvdata(pdev);
+
+	misc_deregister(&fp->touch_misc);
+	misc_deregister(&fp->misc);
+	if (fp->nl_sk)
+		netlink_kernel_release(fp->nl_sk);
+	g_fp = NULL;
+}
+
+static const struct of_device_id goodix_fp_of_match[] = {
+	{ .compatible = "goodix,fingerprint" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, goodix_fp_of_match);
+
+static struct platform_driver goodix_fp_driver = {
+	.driver = {
+		.name = "goodix_fp",
+		.of_match_table = goodix_fp_of_match,
+	},
+	.probe = goodix_fp_probe,
+	.remove = goodix_fp_remove,
+};
+module_platform_driver(goodix_fp_driver);
+
+MODULE_DESCRIPTION("Goodix Optical FOD Driver for Xiaomi Mi 10 (umi)");
+MODULE_LICENSE("GPL");
