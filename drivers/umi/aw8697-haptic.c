@@ -46,6 +46,14 @@
 #define AW8697_SYSCTRL_STANDBY        BIT(0)
 #define AW8697_SYSCTRL_ACTIVE         0
 
+#define AW8697_MAX_FF_EFFECTS   16
+
+struct aw8697_ff_slot {
+	u32 duration_ms;
+	u32 gain;
+	bool valid;
+};
+
 struct aw8697_haptic {
 	struct i2c_client *client;
 	struct regmap *regmap;
@@ -56,6 +64,7 @@ struct aw8697_haptic {
 	struct work_struct stop_work;
 	struct work_struct play_work;
 
+	struct aw8697_ff_slot ff_slots[AW8697_MAX_FF_EFFECTS];
 	u32 duration;
 	u32 gain;
 	u32 vmax;
@@ -154,10 +163,14 @@ static void aw8697_play_work_fn(struct work_struct *work)
 	mutex_unlock(&h->lock);
 }
 
-static int aw8697_ff_play(struct input_dev *dev, void *data, struct ff_effect *effect)
+static int aw8697_ff_upload(struct input_dev *dev, struct ff_effect *effect,
+			    struct ff_effect *old)
 {
 	struct aw8697_haptic *h = input_get_drvdata(dev);
-	u32 mag = 0;
+	u32 mag = 0, gain, dur;
+
+	if (effect->id < 0 || effect->id >= AW8697_MAX_FF_EFFECTS)
+		return -EINVAL;
 
 	switch (effect->type) {
 	case FF_RUMBLE:
@@ -170,21 +183,48 @@ static int aw8697_ff_play(struct input_dev *dev, void *data, struct ff_effect *e
 		mag = abs(effect->u.constant.level) * 2;
 		break;
 	default:
+		mag = 0x8000;
 		break;
 	}
 
 	if (mag > 0xffff)
 		mag = 0xffff;
 
-	if (mag) {
-		h->gain = (mag * 0x80) / 0xffff;
-		if (h->gain < 0x20)
-			h->gain = 0x20;
-		h->duration = effect->replay.length ? effect->replay.length : 30;
+	gain = mag ? (mag * 0x80) / 0xffff : 0x60;
+	if (gain < 0x20)
+		gain = 0x20;
+	dur = effect->replay.length ? effect->replay.length : 25;
+
+	h->ff_slots[effect->id].duration_ms = dur;
+	h->ff_slots[effect->id].gain = gain;
+	h->ff_slots[effect->id].valid = true;
+	return 0;
+}
+
+static int aw8697_ff_playback(struct input_dev *dev, int effect_id, int val)
+{
+	struct aw8697_haptic *h = input_get_drvdata(dev);
+
+	if (effect_id < 0 || effect_id >= AW8697_MAX_FF_EFFECTS)
+		return -EINVAL;
+
+	if (val > 0 && h->ff_slots[effect_id].valid) {
+		h->gain = h->ff_slots[effect_id].gain;
+		h->duration = h->ff_slots[effect_id].duration_ms;
+		schedule_work(&h->play_work);
 	} else {
 		h->duration = 0;
+		schedule_work(&h->stop_work);
 	}
-	schedule_work(&h->play_work);
+	return 0;
+}
+
+static int aw8697_ff_erase(struct input_dev *dev, int effect_id)
+{
+	struct aw8697_haptic *h = input_get_drvdata(dev);
+
+	if (effect_id >= 0 && effect_id < AW8697_MAX_FF_EFFECTS)
+		h->ff_slots[effect_id].valid = false;
 	return 0;
 }
 
@@ -448,9 +488,13 @@ static int aw8697_probe(struct i2c_client *client)
 	input_set_capability(h->input_dev, EV_FF, FF_SINE);
 	input_set_capability(h->input_dev, EV_FF, FF_CUSTOM);
 
-	ret = input_ff_create_memless(h->input_dev, NULL, aw8697_ff_play);
+	ret = input_ff_create(h->input_dev, AW8697_MAX_FF_EFFECTS);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to create ff device\n");
+
+	h->input_dev->ff->upload = aw8697_ff_upload;
+	h->input_dev->ff->playback = aw8697_ff_playback;
+	h->input_dev->ff->erase = aw8697_ff_erase;
 
 	ret = input_register_device(h->input_dev);
 	if (ret)
