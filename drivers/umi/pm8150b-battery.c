@@ -42,6 +42,7 @@ struct pm8150b_batt {
 	struct power_supply *batt_psy;
 	struct power_supply *usb_psy;
 	struct delayed_work poll_work;
+	bool usb_awake;
 };
 
 static int pm8150b_read_u16(struct regmap *rm, unsigned int reg, u16 *out)
@@ -230,14 +231,28 @@ static const struct power_supply_desc pm8150b_usb_desc = {
 	.get_property = pm8150b_usb_get_prop,
 };
 
+static void pm8150b_update_usb_wakeup(struct pm8150b_batt *b)
+{
+	bool online = pm8150b_usb_online(b);
+
+	if (online && !b->usb_awake) {
+		pm_stay_awake(b->dev);
+		b->usb_awake = true;
+	} else if (!online && b->usb_awake) {
+		pm_relax(b->dev);
+		b->usb_awake = false;
+	}
+}
+
 static void pm8150b_poll_work(struct work_struct *work)
 {
 	struct pm8150b_batt *b = container_of(work, struct pm8150b_batt,
 					      poll_work.work);
 
+	pm8150b_update_usb_wakeup(b);
 	power_supply_changed(b->batt_psy);
 	power_supply_changed(b->usb_psy);
-	schedule_delayed_work(&b->poll_work, msecs_to_jiffies(15000));
+	schedule_delayed_work(&b->poll_work, msecs_to_jiffies(5000));
 }
 
 static int pm8150b_batt_probe(struct platform_device *pdev)
@@ -279,6 +294,9 @@ static int pm8150b_batt_probe(struct platform_device *pdev)
 		 ((u64)vbatt * 122070ULL) / 1000000ULL,
 		 pm8150b_usb_online(b));
 
+	device_init_wakeup(&pdev->dev, true);
+	pm8150b_update_usb_wakeup(b);
+
 	INIT_DELAYED_WORK(&b->poll_work, pm8150b_poll_work);
 	schedule_delayed_work(&b->poll_work, msecs_to_jiffies(5000));
 	return 0;
@@ -289,6 +307,10 @@ static void pm8150b_batt_remove(struct platform_device *pdev)
 	struct pm8150b_batt *b = platform_get_drvdata(pdev);
 
 	cancel_delayed_work_sync(&b->poll_work);
+	if (b->usb_awake) {
+		pm_relax(b->dev);
+		b->usb_awake = false;
+	}
 }
 
 static const struct of_device_id pm8150b_batt_of_match[] = {

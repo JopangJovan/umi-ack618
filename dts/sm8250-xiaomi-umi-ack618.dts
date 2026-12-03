@@ -9,6 +9,7 @@
 
 /dts-v1/;
 
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/sound/qcom,q6afe.h>
 #include <dt-bindings/sound/qcom,q6asm.h>
 #include "sm8250-xiaomi-umi-android-common.dtsi"
@@ -669,3 +670,52 @@
 
 /* --- ST FTS521 Touchscreen on i2c13 (qupv3_id_1 + gpi_dma1) --- */
 #include "sm8250-xiaomi-umi-touch.dtsi"
+
+/* --- Awinic AW8697 X-axis LRA Haptic Motor on i2c11 --- */
+&i2c11 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	aw8697_haptic: haptic@5a {
+		compatible = "awinic,aw8697_haptic";
+		reg = <0x5a>;
+		reset-gpios = <&tlmm 130 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/* --- Sensors (SLPI), Compute DSP (CDSP), HW Video (Venus), Flash/Torch (PM8150L) --- */
+&slpi {
+	status = "okay";
+	firmware-name = "slpi.mdt";
+};
+
+&cdsp {
+	status = "okay";
+	firmware-name = "cdsp.mdt";
+};
+
+&venus {
+	status = "okay";
+};
+
+&pm8150l_flash {
+	status = "okay";
+
+	led-0 {
+		function = LED_FUNCTION_FLASH;
+		color = <LED_COLOR_ID_WHITE>;
+		led-sources = <1>;
+		led-max-microamp = <300000>;
+		flash-max-microamp = <1000000>;
+		flash-max-timeout-us = <1280000>;
+	};
+
+	led-1 {
+		function = LED_FUNCTION_TORCH;
+		color = <LED_COLOR_ID_YELLOW>;
+		led-sources = <2>;
+		led-max-microamp = <300000>;
+		flash-max-microamp = <1000000>;
+		flash-max-timeout-us = <1280000>;
+	};
+};
