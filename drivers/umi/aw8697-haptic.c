@@ -20,45 +20,31 @@
 #define AW8697_CHIPID           0x97
 #define AW8697_REG_SYSST        0x01
 #define AW8697_REG_SYSINT       0x02
+#define AW8697_REG_SYSINTM      0x03
 #define AW8697_REG_SYSCTRL      0x04
 #define AW8697_REG_GO           0x05
-#define AW8697_REG_WAVSEQ1      0x07
-#define AW8697_REG_WAVLOOP1     0x0f
-#define AW8697_REG_DATDBG       0x06
-#define AW8697_REG_DBGCTRL      0x20
+#define AW8697_REG_DATCTRL      0x2b
+#define AW8697_REG_BSTCFG       0x34
 #define AW8697_REG_CONT_CTRL    0x48
 #define AW8697_REG_F_PRE_H      0x49
 #define AW8697_REG_F_PRE_L      0x4a
 #define AW8697_REG_TD_H         0x4b
 #define AW8697_REG_TD_L         0x4c
 #define AW8697_REG_TSET         0x4d
-#define AW8697_REG_DRV_LVL      0x51
-#define AW8697_REG_DRV_LVL_OV   0x52
-#define AW8697_REG_NUM_F0_1     0x53
-#define AW8697_REG_NUM_F0_2     0x54
-#define AW8697_REG_NUM_F0_3     0x55
-#define AW8697_REG_DETCTRL      0x5f
-#define AW8697_REG_RLDET        0x60
-#define AW8697_REG_OSDET        0x61
-#define AW8697_REG_VBATDET      0x62
-#define AW8697_REG_BSTDBG1      0x68
-#define AW8697_REG_BSTCFG       0x6e
-#define AW8697_REG_ANADBG       0x6f
-#define AW8697_REG_ANACTRL      0x70
-#define AW8697_REG_DATCTRL      0x72
-#define AW8697_REG_PWMPRC       0x73
-#define AW8697_REG_PWMDBG       0x74
-#define AW8697_REG_DBGSTAT      0x75
-#define AW8697_REG_BST_AUTO     0x76
-#define AW8697_REG_CONT_DRV     0x51
+#define AW8697_REG_DRV_LVL      0x7b
+#define AW8697_REG_DRV_LVL_OV   0x7c
 
-#define AW8697_SYSCTRL_STANDBY_MASK   BIT(5)
+/* Official Xiaomi umi-q-oss AW8697_REG_SYSCTRL (0x04) bitfields */
+#define AW8697_SYSCTRL_RAMINIT_MASK   BIT(5)
 #define AW8697_SYSCTRL_PLAY_MODE_MASK (BIT(2) | BIT(3))
 #define AW8697_SYSCTRL_PLAY_MODE_RAM  (0 << 2)
 #define AW8697_SYSCTRL_PLAY_MODE_RTP  (1 << 2)
 #define AW8697_SYSCTRL_PLAY_MODE_CONT (2 << 2)
-#define AW8697_SYSCTRL_BST_MODE_MASK  BIT(4)
-#define AW8697_SYSCTRL_WORK_MODE_MASK BIT(6)
+#define AW8697_SYSCTRL_BST_MODE_MASK  BIT(1)
+#define AW8697_SYSCTRL_BST_MODE_BOOST BIT(1)
+#define AW8697_SYSCTRL_WORK_MODE_MASK BIT(0)
+#define AW8697_SYSCTRL_STANDBY        BIT(0)
+#define AW8697_SYSCTRL_ACTIVE         0
 
 struct aw8697_haptic {
 	struct i2c_client *client;
@@ -89,8 +75,8 @@ static void aw8697_hw_stop(struct aw8697_haptic *h)
 {
 	regmap_write(h->regmap, AW8697_REG_GO, 0x00);
 	regmap_update_bits(h->regmap, AW8697_REG_SYSCTRL,
-			   AW8697_SYSCTRL_STANDBY_MASK,
-			   AW8697_SYSCTRL_STANDBY_MASK);
+			   AW8697_SYSCTRL_RAMINIT_MASK | AW8697_SYSCTRL_WORK_MODE_MASK,
+			   AW8697_SYSCTRL_STANDBY);
 	h->active = false;
 }
 
@@ -105,21 +91,22 @@ static void aw8697_hw_play_cont(struct aw8697_haptic *h, u32 duration_ms)
 	if (duration_ms > 5000)
 		duration_ms = 5000;
 
-	/* Map gain (0x00..0x80) to CONT_DRV_LVL (0x10..0x7f) */
+	/* Map gain (0x00..0x80) to CONT_DRV_LVL (0x18..0x7f) */
 	drv_lvl = (h->gain * 0x7f) / 0x80;
-	if (drv_lvl < 0x10)
-		drv_lvl = 0x10;
+	if (drv_lvl < 0x18)
+		drv_lvl = 0x18;
 	if (drv_lvl > 0x7f)
 		drv_lvl = 0x7f;
 
-	/* Wake from standby, select LRA (WORK_MODE=0), CONT mode, boost enabled */
+	/* Active mode, RAMINIT off, CONT playback mode, boost enabled */
 	regmap_update_bits(h->regmap, AW8697_REG_SYSCTRL,
-			   AW8697_SYSCTRL_WORK_MODE_MASK |
-			   AW8697_SYSCTRL_STANDBY_MASK |
+			   AW8697_SYSCTRL_RAMINIT_MASK |
 			   AW8697_SYSCTRL_PLAY_MODE_MASK |
-			   AW8697_SYSCTRL_BST_MODE_MASK,
+			   AW8697_SYSCTRL_BST_MODE_MASK |
+			   AW8697_SYSCTRL_WORK_MODE_MASK,
 			   AW8697_SYSCTRL_PLAY_MODE_CONT |
-			   AW8697_SYSCTRL_BST_MODE_MASK);
+			   AW8697_SYSCTRL_BST_MODE_BOOST |
+			   AW8697_SYSCTRL_ACTIVE);
 
 	/* 170 Hz LRA preset from umi stock DT (vib_f0_pre = 0x06a4) */
 	regmap_write(h->regmap, AW8697_REG_BSTCFG, 0x1f);
@@ -128,7 +115,8 @@ static void aw8697_hw_play_cont(struct aw8697_haptic *h, u32 duration_ms)
 	regmap_write(h->regmap, AW8697_REG_TD_H, 0x00);
 	regmap_write(h->regmap, AW8697_REG_TD_L, 0xf0);
 	regmap_write(h->regmap, AW8697_REG_TSET, 0x12);
-	regmap_write(h->regmap, AW8697_REG_CONT_CTRL, 0x4c);
+	/* ZC detect enable, open-loop CONT by GO signal, auto-brake enable */
+	regmap_write(h->regmap, AW8697_REG_CONT_CTRL, 0x81);
 	regmap_write(h->regmap, AW8697_REG_DRV_LVL, drv_lvl);
 	regmap_write(h->regmap, AW8697_REG_DRV_LVL_OV, 0x7f);
 	regmap_write(h->regmap, AW8697_REG_GO, 0x01);
