@@ -204,7 +204,7 @@ static ssize_t activate_store(struct device *dev, struct device_attribute *attr,
 	mutex_unlock(&h->lock);
 	return count;
 }
-static DEVICE_ATTR(activate, 0666, activate_show, activate_store);
+static DEVICE_ATTR(activate, 0664, activate_show, activate_store);
 
 static ssize_t duration_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -223,7 +223,7 @@ static ssize_t duration_store(struct device *dev, struct device_attribute *attr,
 	h->duration = val;
 	return count;
 }
-static DEVICE_ATTR(duration, 0666, duration_show, duration_store);
+static DEVICE_ATTR(duration, 0664, duration_show, duration_store);
 
 static ssize_t gain_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -244,7 +244,7 @@ static ssize_t gain_store(struct device *dev, struct device_attribute *attr,
 	h->gain = val;
 	return count;
 }
-static DEVICE_ATTR(gain, 0666, gain_show, gain_store);
+static DEVICE_ATTR(gain, 0664, gain_show, gain_store);
 
 static ssize_t vmax_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -263,7 +263,7 @@ static ssize_t vmax_store(struct device *dev, struct device_attribute *attr,
 	h->vmax = val;
 	return count;
 }
-static DEVICE_ATTR(vmax, 0666, vmax_show, vmax_store);
+static DEVICE_ATTR(vmax, 0664, vmax_show, vmax_store);
 
 static ssize_t state_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -276,7 +276,7 @@ static ssize_t state_store(struct device *dev, struct device_attribute *attr,
 {
 	return activate_store(dev, attr, buf, count);
 }
-static DEVICE_ATTR(state, 0666, state_show, state_store);
+static DEVICE_ATTR(state, 0664, state_show, state_store);
 
 static ssize_t index_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -295,7 +295,7 @@ static ssize_t index_store(struct device *dev, struct device_attribute *attr,
 	h->index = val;
 	return count;
 }
-static DEVICE_ATTR(index, 0666, index_show, index_store);
+static DEVICE_ATTR(index, 0664, index_show, index_store);
 
 static ssize_t ram_vbat_comp_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -314,7 +314,7 @@ static ssize_t ram_vbat_comp_store(struct device *dev, struct device_attribute *
 	h->ram_vbat_comp = val ? 1 : 0;
 	return count;
 }
-static DEVICE_ATTR(ram_vbat_comp, 0666, ram_vbat_comp_show, ram_vbat_comp_store);
+static DEVICE_ATTR(ram_vbat_comp, 0664, ram_vbat_comp_show, ram_vbat_comp_store);
 
 static ssize_t seq_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -325,7 +325,7 @@ static ssize_t seq_store(struct device *dev, struct device_attribute *attr,
 {
 	return count;
 }
-static DEVICE_ATTR(seq, 0666, seq_show, seq_store);
+static DEVICE_ATTR(seq, 0664, seq_show, seq_store);
 
 static ssize_t loop_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -336,7 +336,7 @@ static ssize_t loop_store(struct device *dev, struct device_attribute *attr,
 {
 	return count;
 }
-static DEVICE_ATTR(loop, 0666, loop_show, loop_store);
+static DEVICE_ATTR(loop, 0664, loop_show, loop_store);
 
 static ssize_t rtp_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -347,7 +347,7 @@ static ssize_t rtp_store(struct device *dev, struct device_attribute *attr,
 {
 	return activate_store(dev, attr, "1", count);
 }
-static DEVICE_ATTR(rtp, 0666, rtp_show, rtp_store);
+static DEVICE_ATTR(rtp, 0664, rtp_show, rtp_store);
 
 static ssize_t f0_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
