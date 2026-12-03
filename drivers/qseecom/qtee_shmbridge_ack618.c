@@ -34,7 +34,7 @@ static struct gen_pool *qtee_get_pool(void)
 {
 	struct device *dev;
 	struct gen_pool *pool;
-	size_t try_sizes[] = { SZ_8M, SZ_4M };
+	size_t try_sizes[] = { SZ_32M, SZ_16M, SZ_8M, SZ_4M };
 	int i, ret;
 
 	if (likely(READ_ONCE(qtee_gen_pool)))

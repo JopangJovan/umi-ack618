@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Add Qualcomm 4.19 downstream FastRPC ioctl compatibility to mainline drivers/misc/fastrpc.c.
 
-Allows stock API 30 /vendor/bin/sscrpcd + /vendor/lib64/libsdsprpc.so (SLPI Sensors)
-to talk directly to mainline /dev/fastrpc-sdsp (symlinked as /dev/sdsprpc-smd).
+Dispatches Qualcomm 4.19 ABI ioctls FIRST in fastrpc_device_ioctl so 0xc0105201
+(4.19 INVOKE vs mainline ALLOC_DMA_BUFF) and 0xc0105203 (4.19 MUNMAP vs mainline
+INVOKE) never collide and cause DMA allocation panics.
 """
 import sys
 from pathlib import Path
@@ -131,67 +132,97 @@ out:
 	return err;
 }
 
-static long fastrpc_419_compat_ioctl(struct fastrpc_user *fl, unsigned int cmd,
-				     unsigned long arg)
+static bool fastrpc_419_compat_ioctl(struct fastrpc_user *fl, unsigned int cmd,
+				     unsigned long arg, long *out_err)
 {
 	char __user *argp = (char __user *)arg;
 
 	switch (cmd) {
 	case FASTRPC_419_IOCTL_SETMODE:
-		return 0;
+		*out_err = 0;
+		return true;
 	case FASTRPC_419_IOCTL_GETINFO: {
 		u32 val = fl->cctx ? fl->cctx->domain_id : 0;
-		if (copy_to_user(argp, &val, sizeof(val)))
-			return -EFAULT;
-		return 0;
+		*out_err = copy_to_user(argp, &val, sizeof(val)) ? -EFAULT : 0;
+		return true;
 	}
 	case FASTRPC_419_IOCTL_CONTROL: {
 		struct fastrpc_419_control ctrl;
-		if (copy_from_user(&ctrl, argp, sizeof(ctrl)))
-			return -EFAULT;
+		if (copy_from_user(&ctrl, argp, sizeof(ctrl))) {
+			*out_err = -EFAULT;
+			return true;
+		}
 		if (ctrl.req == 2) {
 			ctrl.data[0] = 0;
-			if (copy_to_user(argp, &ctrl, sizeof(ctrl)))
-				return -EFAULT;
+			if (copy_to_user(argp, &ctrl, sizeof(ctrl))) {
+				*out_err = -EFAULT;
+				return true;
+			}
 		}
-		return 0;
+		*out_err = 0;
+		return true;
 	}
 	case FASTRPC_419_IOCTL_INIT: {
 		struct fastrpc_419_init init;
-		if (copy_from_user(&init, argp, sizeof(init)))
-			return -EFAULT;
+		if (copy_from_user(&init, argp, sizeof(init))) {
+			*out_err = -EFAULT;
+			return true;
+		}
 		if (init.flags == 2 || init.flags == 3)
-			return fastrpc_init_attach(fl, SENSORS_PD);
-		return fastrpc_init_attach(fl, ROOT_PD);
+			*out_err = fastrpc_init_attach(fl, SENSORS_PD);
+		else
+			*out_err = fastrpc_init_attach(fl, ROOT_PD);
+		return true;
 	}
 	case FASTRPC_419_IOCTL_INVOKE: {
 		struct fastrpc_419_invoke inv;
-		if (copy_from_user(&inv, argp, sizeof(inv)))
-			return -EFAULT;
-		return fastrpc_419_do_invoke(fl, inv.handle, inv.sc, inv.pra, 0, 0);
+		if (copy_from_user(&inv, argp, sizeof(inv))) {
+			*out_err = -EFAULT;
+			return true;
+		}
+		*out_err = fastrpc_419_do_invoke(fl, inv.handle, inv.sc, inv.pra, 0, 0);
+		return true;
 	}
 	case FASTRPC_419_IOCTL_INVOKE_FD:
 	case FASTRPC_419_IOCTL_INVOKE_ATTRS24:
 	case FASTRPC_419_IOCTL_INVOKE_CRC24: {
 		struct fastrpc_419_invoke_fd inv;
-		if (copy_from_user(&inv, argp, sizeof(inv)))
-			return -EFAULT;
-		return fastrpc_419_do_invoke(fl, inv.inv.handle, inv.inv.sc,
-					     inv.inv.pra, inv.fds, 0);
+		if (copy_from_user(&inv, argp, sizeof(inv))) {
+			*out_err = -EFAULT;
+			return true;
+		}
+		*out_err = fastrpc_419_do_invoke(fl, inv.inv.handle, inv.inv.sc,
+						 inv.inv.pra, inv.fds, 0);
+		return true;
 	}
 	case FASTRPC_419_IOCTL_INVOKE_ATTRS: {
 		struct fastrpc_419_invoke_attrs inv;
-		if (copy_from_user(&inv, argp, sizeof(inv)))
-			return -EFAULT;
-		return fastrpc_419_do_invoke(fl, inv.inv.handle, inv.inv.sc,
-					     inv.inv.pra, inv.fds, inv.attrs);
+		if (copy_from_user(&inv, argp, sizeof(inv))) {
+			*out_err = -EFAULT;
+			return true;
+		}
+		*out_err = fastrpc_419_do_invoke(fl, inv.inv.handle, inv.inv.sc,
+						 inv.inv.pra, inv.fds, inv.attrs);
+		return true;
 	}
-	case FASTRPC_419_IOCTL_MMAP:
-		return fastrpc_req_mmap(fl, argp);
+	case FASTRPC_419_IOCTL_MMAP: {
+		struct fastrpc_req_mmap req;
+		if (copy_from_user(&req, argp, sizeof(req))) {
+			*out_err = -EFAULT;
+			return true;
+		}
+		if (!req.size || req.size > (64UL * 1024 * 1024)) {
+			*out_err = -EINVAL;
+			return true;
+		}
+		*out_err = fastrpc_req_mmap(fl, argp);
+		return true;
+	}
 	case FASTRPC_419_IOCTL_MUNMAP:
-		return fastrpc_req_munmap(fl, argp);
+		*out_err = fastrpc_req_munmap(fl, argp);
+		return true;
 	default:
-		return -ENOTTY;
+		return false;
 	}
 }
 """
@@ -202,19 +233,21 @@ if anchor not in s:
 
 s = s.replace(anchor, COMPAT_CODE + "\n" + anchor, 1)
 
-old_default = """\tdefault:
-\t\terr = -ENOTTY;
-\t\tbreak;"""
-new_default = """\tdefault:
-\t\terr = fastrpc_419_compat_ioctl(fl, cmd, arg);
-\t\tbreak;"""
+old_switch = """\tswitch (cmd) {
+\tcase FASTRPC_IOCTL_INVOKE:"""
+new_switch = """\t{
+\t\tlong compat_err = 0;
+\t\tif (fastrpc_419_compat_ioctl(fl, cmd, arg, &compat_err))
+\t\t\treturn compat_err;
+\t}
 
-if old_default not in s:
-    raise SystemExit("Could not find default: -ENOTTY in fastrpc_device_ioctl")
+\tswitch (cmd) {
+\tcase FASTRPC_IOCTL_INVOKE:"""
 
-# Replace the occurrence inside fastrpc_device_ioctl (after anchor)
 idx = s.index(anchor)
 before, after = s[:idx], s[idx:]
-after = after.replace(old_default, new_default, 1)
+if old_switch not in after:
+    raise SystemExit("Could not find switch (cmd) in fastrpc_device_ioctl")
+after = after.replace(old_switch, new_switch, 1)
 p.write_text(before + after)
-print("Patched drivers/misc/fastrpc.c with Qualcomm 4.19 FastRPC ioctl compatibility")
+print("Patched drivers/misc/fastrpc.c with Qualcomm 4.19 FastRPC ioctl compatibility (priority dispatch)")

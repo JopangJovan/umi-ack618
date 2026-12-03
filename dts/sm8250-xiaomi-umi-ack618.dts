@@ -29,7 +29,7 @@
 			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
 			reusable;
 			alignment = <0x0 0x400000>;
-			size = <0x0 0x1400000>;
+			size = <0x0 0x3000000>;
 		};
 
 		umi_qseecom_ta_mem: qseecom_ta_region {
@@ -37,7 +37,7 @@
 			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
 			reusable;
 			alignment = <0x0 0x400000>;
-			size = <0x0 0x1000000>;
+			size = <0x0 0x2000000>;
 		};
 	};
 
@@ -699,17 +699,6 @@
 		compatible = "awinic,awinic_haptic";
 		reg = <0x5a>;
 		reset-gpios = <&tlmm 130 GPIO_ACTIVE_HIGH>;
-	};
-};
-
-/* --- Goodix Optical Fingerprint on Display (FOD) --- */
-/ {
-	fingerprint_goodix {
-		compatible = "goodix,fingerprint";
-		pwr-gpios = <&tlmm 10 GPIO_ACTIVE_HIGH>;
-		reset-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
-		irq-gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>;
-		status = "okay";
 	};
 };
 

@@ -10,6 +10,7 @@
 
 #include <linux/delay.h>
 #include <linux/fs.h>
+#include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/miscdevice.h>
@@ -17,6 +18,7 @@
 #include <linux/mutex.h>
 #include <linux/netlink.h>
 #include <linux/of.h>
+#include <linux/of_gpio.h>
 #include <linux/platform_device.h>
 #include <linux/skbuff.h>
 #include <linux/uaccess.h>
@@ -193,6 +195,22 @@ static const struct file_operations xiaomi_touch_fops = {
 	.compat_ioctl = xiaomi_touch_ioctl,
 };
 
+static struct gpio_desc *goodix_get_dt_gpio(struct device *dev, const char *legacy_prop,
+					    const char *std_con, enum gpiod_flags flags)
+{
+	int gpio;
+	unsigned long req_flags = (flags == GPIOD_IN) ? GPIOF_IN : GPIOF_OUT_INIT_HIGH;
+
+	if (dev->of_node && legacy_prop) {
+		gpio = of_get_named_gpio(dev->of_node, legacy_prop, 0);
+		if (gpio_is_valid(gpio)) {
+			if (devm_gpio_request_one(dev, gpio, req_flags, legacy_prop) == 0)
+				return gpio_to_desc(gpio);
+		}
+	}
+	return devm_gpiod_get_optional(dev, std_con, flags);
+}
+
 static int goodix_fp_probe(struct platform_device *pdev)
 {
 	struct goodix_fp_dev *fp;
@@ -201,6 +219,9 @@ static int goodix_fp_probe(struct platform_device *pdev)
 	};
 	int ret;
 
+	if (g_fp)
+		return -EBUSY;
+
 	fp = devm_kzalloc(&pdev->dev, sizeof(*fp), GFP_KERNEL);
 	if (!fp)
 		return -ENOMEM;
@@ -208,15 +229,15 @@ static int goodix_fp_probe(struct platform_device *pdev)
 	fp->dev = &pdev->dev;
 	mutex_init(&fp->lock);
 
-	fp->pwr_gpio = devm_gpiod_get_optional(&pdev->dev, "pwr", GPIOD_OUT_HIGH);
+	fp->pwr_gpio = goodix_get_dt_gpio(&pdev->dev, "fp-gpio-pwr", "pwr", GPIOD_OUT_HIGH);
 	if (IS_ERR(fp->pwr_gpio))
 		return PTR_ERR(fp->pwr_gpio);
 
-	fp->reset_gpio = devm_gpiod_get_optional(&pdev->dev, "reset", GPIOD_OUT_HIGH);
+	fp->reset_gpio = goodix_get_dt_gpio(&pdev->dev, "goodix,gpio-reset", "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(fp->reset_gpio))
 		return PTR_ERR(fp->reset_gpio);
 
-	fp->irq_gpio = devm_gpiod_get_optional(&pdev->dev, "irq", GPIOD_IN);
+	fp->irq_gpio = goodix_get_dt_gpio(&pdev->dev, "goodix,gpio-irq", "irq", GPIOD_IN);
 	if (IS_ERR(fp->irq_gpio))
 		return PTR_ERR(fp->irq_gpio);
 

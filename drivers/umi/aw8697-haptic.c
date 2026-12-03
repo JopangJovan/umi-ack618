@@ -152,11 +152,11 @@ static int aw8697_load_ram_fw(struct aw8697_haptic *h, const struct firmware *fw
 	regmap_write(h->regmap, AW8697_REG_FIFO_AFH, ((base_addr - (base_addr >> 2)) >> 8) & 0xff);
 	regmap_write(h->regmap, AW8697_REG_FIFO_AFL, (base_addr - (base_addr >> 2)) & 0xff);
 
-	/* Write SRAM contents starting at base_addr (data[2..size-1]) */
+	/* Write SRAM contents starting at base_addr (d[0..1]=chk, d[2..3]=base_addr, d[4..]=SRAM) */
 	regmap_write(h->regmap, AW8697_REG_RAMADDRH, (base_addr >> 8) & 0xff);
 	regmap_write(h->regmap, AW8697_REG_RAMADDRL, base_addr & 0xff);
 
-	off = 2;
+	off = 4;
 	while (off < fw->size) {
 		len = min_t(size_t, 32, fw->size - off);
 		ret = regmap_noinc_write(h->regmap, AW8697_REG_RAMDATA, d + off, len);
@@ -228,6 +228,7 @@ static void aw8697_hw_play_ram(struct aw8697_haptic *h, u32 wave_id)
 			   AW8697_SYSCTRL_BST_MODE_BOOST |
 			   AW8697_SYSCTRL_ACTIVE);
 
+	regmap_write(h->regmap, AW8697_REG_DATCTRL, 0x00);
 	regmap_write(h->regmap, AW8697_REG_BSTCFG, bst_vol);
 	regmap_write(h->regmap, AW8697_REG_DATDBG, gain);
 	regmap_write(h->regmap, AW8697_REG_WAVSEQ1, wave_id & 0x7f);
