@@ -345,7 +345,7 @@
 
 &sound {
 	compatible = "qcom,sm8250-sndcard";
-	model = "Xiaomi Mi 10";
+	model = "kona-mtp-snd-card";
 	widgets =
 		"Microphone", "Digital Mic0",
 		"Microphone", "Digital Mic1",
@@ -677,7 +677,7 @@
 	clock-frequency = <400000>;
 
 	aw8697_haptic: haptic@5a {
-		compatible = "awinic,aw8697_haptic";
+		compatible = "awinic,awinic_haptic";
 		reg = <0x5a>;
 		reset-gpios = <&tlmm 130 GPIO_ACTIVE_HIGH>;
 	};
@@ -685,7 +685,7 @@
 
 /* --- Sensors (SLPI), Compute DSP (CDSP), HW Video (Venus), Flash/Torch (PM8150L) --- */
 &slpi {
-	status = "okay";
+	status = "disabled";
 	firmware-name = "slpi.mdt";
 };
 
