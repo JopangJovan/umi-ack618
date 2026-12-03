@@ -41,14 +41,28 @@ if '"qcom,kona"' not in s:
 PYEOF
 cp "$REPO_ROOT/drivers/umi/panel-xiaomi-umi.c" "$SRC/drivers/gpu/drm/panel/"
 cp "$REPO_ROOT/drivers/umi/pm8150b-battery.c" "$SRC/drivers/power/supply/"
+cp "$REPO_ROOT/drivers/umi/qca6390-btpower.c" "$SRC/drivers/bluetooth/"
 rm -rf "$SRC/drivers/input/touchscreen/fts521"
 cp -r "$REPO_ROOT/drivers/umi/fts521" "$SRC/drivers/input/touchscreen/fts521"
 grep -q "panel-xiaomi-umi.o" "$SRC/drivers/gpu/drm/panel/Makefile" || \
   echo 'obj-$(CONFIG_DRM_MIPI_DSI) += panel-xiaomi-umi.o' >> "$SRC/drivers/gpu/drm/panel/Makefile"
 grep -q "pm8150b-battery.o" "$SRC/drivers/power/supply/Makefile" || \
   echo 'obj-$(CONFIG_POWER_SUPPLY) += pm8150b-battery.o' >> "$SRC/drivers/power/supply/Makefile"
+grep -q "qca6390-btpower.o" "$SRC/drivers/bluetooth/Makefile" || \
+  echo 'obj-$(CONFIG_POWER_SEQUENCING_QCOM_WCN) += qca6390-btpower.o' >> "$SRC/drivers/bluetooth/Makefile"
 grep -q "fts521/" "$SRC/drivers/input/touchscreen/Makefile" || \
   echo 'obj-$(CONFIG_INPUT_TOUCHSCREEN) += fts521/' >> "$SRC/drivers/input/touchscreen/Makefile"
+python3 - "$SRC/drivers/clk/qcom/dispcc-sm8250.c" << 'PYEOF'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+s = p.read_text()
+old = '\t\t.name = "disp_cc_mdss_byte0_clk_src",\n\t\t.parent_data = disp_cc_parent_data_2,\n\t\t.num_parents = ARRAY_SIZE(disp_cc_parent_data_2),\n\t\t.flags = CLK_SET_RATE_PARENT,'
+new = '\t\t.name = "disp_cc_mdss_byte0_clk_src",\n\t\t.parent_data = disp_cc_parent_data_2,\n\t\t.num_parents = ARRAY_SIZE(disp_cc_parent_data_2),\n\t\t.flags = CLK_SET_RATE_PARENT | CLK_OPS_PARENT_ENABLE,'
+if old in s:
+    p.write_text(s.replace(old, new, 1))
+    print("Patched dispcc-sm8250.c: disp_cc_mdss_byte0_clk_src CLK_OPS_PARENT_ENABLE")
+PYEOF
 
 echo "=== Installing umi Android DTS (/soc + ICE + QSEECOM + DRM + GPU + Touch) ==="
 cp "$DTS_DIR/sm8250.dtsi" "$DTS_DIR/sm8250-android-soc.dtsi"
