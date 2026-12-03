@@ -344,7 +344,7 @@
 
 &sound {
 	compatible = "qcom,sm8250-sndcard";
-	model = "kona-mtp-snd-card";
+	model = "Xiaomi Mi 10";
 	widgets =
 		"Microphone", "Digital Mic0",
 		"Microphone", "Digital Mic1",
