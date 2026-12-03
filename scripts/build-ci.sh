@@ -71,8 +71,14 @@ make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
 "$SRC/scripts/kconfig/merge_config.sh" -m -O "$OUT" "$OUT/.config" "$REPO_ROOT/umi-ack618.fragment"
 make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
 
-echo "=== Verifying key Phase 2 configs ==="
-grep -E "^CONFIG_(DEVTMPFS|USB_DWC3_GADGET|USB_CONFIGFS_F_FS|SCSI_UFS_QCOM|CHR_DEV_SG|QCOM_INLINE_CRYPTO_ENGINE|QCOM_TZMEM|DRM_SIMPLEDRM|QCOM_WDT)=" "$OUT/.config" | sort
+echo "=== Verifying key configs are built-in (=y) ==="
+grep -E "^CONFIG_(DEVTMPFS|USB_DWC3_GADGET|USB_CONFIGFS_F_FS|SCSI_UFS_QCOM|CHR_DEV_SG|QCOM_INLINE_CRYPTO_ENGINE|QCOM_TZMEM|DRM_SIMPLEDRM|QCOM_WDT|RFKILL|QRTR|QRTR_SMD|QRTR_MHI|QCOM_IPCC|PCI_PWRCTRL_PWRSEQ|ATH11K_PCI|BT_HCIUART)=" "$OUT/.config" | sort
+for sym in CONFIG_RFKILL CONFIG_QRTR CONFIG_QRTR_SMD CONFIG_QRTR_MHI CONFIG_QCOM_IPCC CONFIG_PCI_PWRCTRL_PWRSEQ CONFIG_ATH11K_PCI CONFIG_BT_HCIUART; do
+  if ! grep -q "^${sym}=y$" "$OUT/.config"; then
+    echo "ERROR: ${sym} is NOT =y in .config! Got: $(grep "^${sym}=" "$OUT/.config" || echo unset)"
+    exit 1
+  fi
+done
 
 echo "=== Building DTB (with -@ for __symbols__ so ABL dtbo applies) ==="
 make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 DTC_FLAGS="-@" \
