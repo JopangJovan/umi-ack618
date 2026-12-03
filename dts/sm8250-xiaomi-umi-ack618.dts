@@ -152,6 +152,12 @@
 &pm8150b_typec { status = "disabled"; };
 &pm8150b_vbus { status = "disabled"; };
 
+/* Expose uart6 as /dev/ttyHS* for Android vendor.qti.bluetooth@1.0 instead of serdev hci0 */
+&uart6 {
+	status = "okay";
+	/delete-node/ bluetooth;
+};
+
 /* --- TLMM NORTH reserved ranges (unlock GPIO12 reset, GPIO20/21 WLAN/BT, GPIO124 sw-ctrl) --- */
 &tlmm {
 	/delete-property/ gpio-reserved-ranges;
