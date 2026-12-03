@@ -71,11 +71,13 @@ static void goodix_nl_send(struct goodix_fp_dev *fp, u8 msg_type)
 	if (!skb)
 		return;
 
-	nlh = nlmsg_put(skb, 0, 0, NLMSG_DONE, 1, 0);
+	nlh = nlmsg_put(skb, 0, 0, 0, 1, 0);
 	if (!nlh) {
 		kfree_skb(skb);
 		return;
 	}
+	NETLINK_CB(skb).portid = 0;
+	NETLINK_CB(skb).dst_group = 0;
 	*(u8 *)nlmsg_data(nlh) = msg_type;
 	nlmsg_unicast(fp->nl_sk, skb, pid);
 }
@@ -88,8 +90,10 @@ static void goodix_nl_recv(struct sk_buff *skb)
 		return;
 
 	nlh = nlmsg_hdr(skb);
-	if (nlh->nlmsg_pid)
+	if (nlh->nlmsg_pid) {
 		WRITE_ONCE(g_fp->nl_pid, nlh->nlmsg_pid);
+		dev_info(g_fp->dev, "Goodix FOD netlink registered pid=%u\n", nlh->nlmsg_pid);
+	}
 }
 
 static irqreturn_t goodix_irq_handler(int irq, void *data)

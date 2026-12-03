@@ -34,9 +34,11 @@ for node in activate duration gain vmax state index ram_vbat_comp activate_mode 
   chown system:system "/sys/bus/i2c/devices/2-005a/$node" 2>/dev/null || true
 done
 
-# Goodix Optical FOD + Xiaomi Touch FOD bridge permissions
+# Goodix Optical FOD + Xiaomi Touch FOD bridge permissions + libfodui ready=0
 chmod 0666 /dev/goodix_fp /dev/xiaomi-touch 2>/dev/null || true
 chown system:system /dev/goodix_fp /dev/xiaomi-touch 2>/dev/null || true
+echo 0 > /data/local/tmp/fod-display-ready 2>/dev/null || true
+chmod 0666 /data/local/tmp/fod-display-ready 2>/dev/null || true
 
 # Expose QCA6390 UART to Android Bluetooth HAL (/dev/ttyHS0)
 for tty in /dev/ttyHS1 /dev/ttyHS0 /dev/ttyMSM1; do
@@ -104,13 +106,12 @@ if [ -f "$MODDIR/files/vulkan.freedreno.so" ]; then
   mount --bind /data/vendor/display/hwc3/vulkan.freedreno.so /vendor/lib64/hw/vulkan.adreno.so 2>>"$LOG"
 fi
 
-# Silence crash-looping vendor HALs that depend on not-yet-ported drivers (sscrpcd & fingerprint HAL now ENABLED!)
+# Silence crash-looping vendor HALs that depend on not-yet-ported drivers (sscrpcd, tftp_server & fingerprint HAL now ENABLED!)
 for bin in /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64 \
            /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
            /vendor/bin/feature_enabler_client \
            /vendor/bin/hw/vendor.display.color@1.0-service \
-           /vendor/bin/adsprpcd /vendor/bin/cdsprpcd \
-           /vendor/bin/tftp_server \
+           /vendor/bin/adsprpcd /vendor/bin/cdsprpcd /vendor/bin/qrtr-ns \
            /vendor/bin/hw/vendor.xiaomi.hardware.citsensorservice@1.1-service \
            /vendor/bin/msm_irqbalance /vendor/bin/pm-service /vendor/bin/pm-proxy \
            /vendor/bin/adpl /vendor/bin/qti /vendor/bin/ATFWD-daemon \
