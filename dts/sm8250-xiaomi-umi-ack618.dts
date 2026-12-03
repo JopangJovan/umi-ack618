@@ -554,17 +554,14 @@
 &q6asmdai {
 	iommus = <&apps_smmu 0x1801 0x0>;
 
-	dai@0 {
-		reg = <0>;
-	};
-
-	dai@1 {
-		reg = <1>;
-	};
-
-	dai@2 {
-		reg = <2>;
-	};
+	dai@0 { reg = <0>; };
+	dai@1 { reg = <1>; };
+	dai@2 { reg = <2>; };
+	dai@3 { reg = <3>; };
+	dai@4 { reg = <4>; };
+	dai@5 { reg = <5>; };
+	dai@6 { reg = <6>; };
+	dai@7 { reg = <7>; };
 };
 
 &swr1 {
