@@ -71,6 +71,9 @@ struct aw8697_haptic {
 	u32 index;
 	u32 f0;
 	u32 ram_vbat_comp;
+	u32 activate_mode;
+	u32 effect_id;
+	u32 auto_boost;
 	bool active;
 };
 
@@ -398,6 +401,60 @@ static ssize_t rtp_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR(rtp, 0664, rtp_show, rtp_store);
 
+static ssize_t activate_mode_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct aw8697_haptic *h = dev_get_drvdata(dev);
+	return sysfs_emit(buf, "activate_mode=%u\n", h->activate_mode);
+}
+static ssize_t activate_mode_store(struct device *dev, struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct aw8697_haptic *h = dev_get_drvdata(dev);
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+	h->activate_mode = val;
+	return count;
+}
+static DEVICE_ATTR(activate_mode, 0664, activate_mode_show, activate_mode_store);
+
+static ssize_t effect_id_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct aw8697_haptic *h = dev_get_drvdata(dev);
+	return sysfs_emit(buf, "%u\n", h->effect_id);
+}
+static ssize_t effect_id_store(struct device *dev, struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct aw8697_haptic *h = dev_get_drvdata(dev);
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+	h->effect_id = val;
+	return count;
+}
+static DEVICE_ATTR(effect_id, 0664, effect_id_show, effect_id_store);
+
+static ssize_t auto_boost_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct aw8697_haptic *h = dev_get_drvdata(dev);
+	return sysfs_emit(buf, "auto_boost=%u\n", h->auto_boost);
+}
+static ssize_t auto_boost_store(struct device *dev, struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct aw8697_haptic *h = dev_get_drvdata(dev);
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+	h->auto_boost = val ? 1 : 0;
+	return count;
+}
+static DEVICE_ATTR(auto_boost, 0664, auto_boost_show, auto_boost_store);
+
 static ssize_t f0_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct aw8697_haptic *h = dev_get_drvdata(dev);
@@ -413,6 +470,9 @@ static struct attribute *aw8697_attrs[] = {
 	&dev_attr_state.attr,
 	&dev_attr_index.attr,
 	&dev_attr_ram_vbat_comp.attr,
+	&dev_attr_activate_mode.attr,
+	&dev_attr_effect_id.attr,
+	&dev_attr_auto_boost.attr,
 	&dev_attr_seq.attr,
 	&dev_attr_loop.attr,
 	&dev_attr_rtp.attr,

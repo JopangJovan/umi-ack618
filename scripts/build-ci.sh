@@ -43,6 +43,7 @@ cp "$REPO_ROOT/drivers/umi/panel-xiaomi-umi.c" "$SRC/drivers/gpu/drm/panel/"
 cp "$REPO_ROOT/drivers/umi/pm8150b-battery.c" "$SRC/drivers/power/supply/"
 cp "$REPO_ROOT/drivers/umi/qca6390-btpower.c" "$SRC/drivers/bluetooth/"
 cp "$REPO_ROOT/drivers/umi/aw8697-haptic.c" "$SRC/drivers/input/misc/"
+cp "$REPO_ROOT/drivers/umi/nq-nci.c" "$SRC/drivers/misc/"
 python3 "$REPO_ROOT/scripts/patch-sm8250-cs35l41.py" "$SRC/sound/soc/qcom/sm8250.c"
 python3 "$REPO_ROOT/scripts/patch-q6asm-period.py" "$SRC/sound/soc/qcom/qdsp6/q6asm-dai.c"
 rm -rf "$SRC/drivers/input/touchscreen/fts521"
@@ -55,6 +56,8 @@ grep -q "qca6390-btpower.o" "$SRC/drivers/bluetooth/Makefile" || \
   echo 'obj-$(CONFIG_POWER_SEQUENCING_QCOM_WCN) += qca6390-btpower.o' >> "$SRC/drivers/bluetooth/Makefile"
 grep -q "aw8697-haptic.o" "$SRC/drivers/input/misc/Makefile" || \
   echo 'obj-$(CONFIG_INPUT_FF_MEMLESS) += aw8697-haptic.o' >> "$SRC/drivers/input/misc/Makefile"
+grep -q "nq-nci.o" "$SRC/drivers/misc/Makefile" || \
+  echo 'obj-y += nq-nci.o' >> "$SRC/drivers/misc/Makefile"
 grep -q "fts521/" "$SRC/drivers/input/touchscreen/Makefile" || \
   echo 'obj-$(CONFIG_INPUT_TOUCHSCREEN) += fts521/' >> "$SRC/drivers/input/touchscreen/Makefile"
 python3 - "$SRC/drivers/clk/qcom/dispcc-sm8250.c" << 'PYEOF'

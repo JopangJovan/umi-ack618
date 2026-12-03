@@ -76,6 +76,7 @@ def main():
     ap.add_argument("--dtb", help="New DTB (optional)")
     ap.add_argument("--cmdline", help="Override full kernel cmdline (optional)")
     ap.add_argument("--setup-sh", help="Replace overlay.d/sbin/ack618-setup.sh from file")
+    ap.add_argument("--init-rc", help="Replace overlay.d/init.ack618.rc from file")
     ap.add_argument("-o", "--out", required=True, help="Output boot image path")
     args = ap.parse_args()
 
@@ -96,11 +97,13 @@ def main():
     ramdisk_bytes = base[ramdisk_off : ramdisk_off + ramdisk_sz]
     dtb_bytes = open(args.dtb, "rb").read() if args.dtb else base[dtb_off : dtb_off + dtb_sz]
 
+    repl = {}
     if args.setup_sh:
-        ramdisk_bytes = patch_overlay_cpio(
-            ramdisk_bytes,
-            {"overlay.d/sbin/ack618-setup.sh": open(args.setup_sh, "rb").read()},
-        )
+        repl["overlay.d/sbin/ack618-setup.sh"] = open(args.setup_sh, "rb").read()
+    if args.init_rc:
+        repl["overlay.d/init.ack618.rc"] = open(args.init_rc, "rb").read()
+    if repl:
+        ramdisk_bytes = patch_overlay_cpio(ramdisk_bytes, repl)
 
     if args.cmdline is not None:
         cmd_b = args.cmdline.encode("utf-8")

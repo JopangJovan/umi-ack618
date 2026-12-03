@@ -19,6 +19,10 @@
 	model = "Xiaomi Mi 10 (umi) ACK 6.18";
 	compatible = "xiaomi,umi", "qcom,sm8250";
 
+	aliases {
+		i2c2 = &i2c11;
+	};
+
 	reserved-memory {
 		umi_qseecom_mem: qseecom_region {
 			compatible = "shared-dma-pool";
@@ -671,7 +675,22 @@
 /* --- ST FTS521 Touchscreen on i2c13 (qupv3_id_1 + gpi_dma1) --- */
 #include "sm8250-xiaomi-umi-touch.dtsi"
 
-/* --- Awinic AW8697 X-axis LRA Haptic Motor on i2c11 --- */
+/* --- NXP SN100U NFC on i2c1 (qupv3_id_0) --- */
+&i2c1 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	nq@28 {
+		compatible = "qcom,sn-nci", "qcom,nq-nci";
+		reg = <0x28>;
+		irq-gpios = <&tlmm 111 GPIO_ACTIVE_HIGH>;
+		ven-gpios = <&tlmm 83 GPIO_ACTIVE_HIGH>;
+		firm-gpios = <&tlmm 110 GPIO_ACTIVE_HIGH>;
+		clkreq-gpios = <&tlmm 7 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/* --- Awinic AW8697 X-axis LRA Haptic Motor on i2c11 (aliased as i2c2 -> 2-005a) --- */
 &i2c11 {
 	status = "okay";
 	clock-frequency = <400000>;
@@ -685,7 +704,7 @@
 
 /* --- Sensors (SLPI), Compute DSP (CDSP), HW Video (Venus), Flash/Torch (PM8150L) --- */
 &slpi {
-	status = "disabled";
+	status = "okay";
 	firmware-name = "slpi.mdt";
 };
 
