@@ -62,6 +62,9 @@
 #include <linux/input/mt.h>
 
 #include "fts.h"
+#ifndef BTN_INFO
+#define BTN_INFO 0x152
+#endif
 #include "fts_lib/ftsCore.h"
 #include "fts_lib/ftsIO.h"
 #include "fts_lib/ftsError.h"
@@ -1834,6 +1837,10 @@ static void fts_enter_pointer_event_handler(struct fts_ts_info *info,
 	/* logError(0, "%s  %s : TouchID = %d,Touchcount = %d
 	 *\n",tag,__func__,touchId,touchcount); */
 	input_report_key(info->input_dev, BTN_TOUCH, touch_condition);
+	if (touch_condition && x >= 400 && x <= 680 && y >= 1760 && y <= 2050)
+		input_report_key(info->input_dev, BTN_INFO, 1);
+	else
+		input_report_key(info->input_dev, BTN_INFO, 0);
 
 	/* input_report_abs(info->input_dev, ABS_MT_TRACKING_ID, touchId); */
 	input_report_abs(info->input_dev, ABS_MT_POSITION_X, x);
@@ -1896,6 +1903,7 @@ static void fts_leave_pointer_event_handler(struct fts_ts_info *info,
 	}
 
 	input_mt_report_slot_state(info->input_dev, tool, 0);
+	input_report_key(info->input_dev, BTN_INFO, 0);
 
 	/* logError(0, "%s  %s : TouchID = %d, Touchcount = %d\n",tag,__func__,
 	  *	touchId,touchcount); */
@@ -3850,6 +3858,7 @@ static int fts_probe(struct spi_device *client)
 	__set_bit(EV_KEY, info->input_dev->evbit);
 	__set_bit(EV_ABS, info->input_dev->evbit);
 	__set_bit(BTN_TOUCH, info->input_dev->keybit);
+	__set_bit(BTN_INFO, info->input_dev->keybit);
 	/* __set_bit(BTN_TOOL_FINGER, info->input_dev->keybit); */
 	/* __set_bit(BTN_TOOL_PEN, info->input_dev->keybit); */
 

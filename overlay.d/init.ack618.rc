@@ -1,0 +1,22 @@
+on early-init
+    write /proc/sys/vm/max_map_count 1048576
+    write /proc/sys/kernel/threads-max 131072
+    chmod 0644 /debug_ramdisk/hwc3-drm.xml
+    chmod 0644 /debug_ramdisk/empty-manifest.xml
+    chmod 0644 /debug_ramdisk/sound_trigger.primary.kona.so
+    mount none /debug_ramdisk/hwc3-drm.xml /vendor/etc/vintf/manifest/vendor.qti.hardware.display.composer-service.xml bind
+    mount none /debug_ramdisk/empty-manifest.xml /vendor/etc/vintf/manifest/android.hardware.thermal@2.0-service.qti.xml bind
+    setprop sys.use_memfd true
+    setprop vendor.gralloc.disable_ubwc 1
+    setprop debug.gralloc.gfx_ubwc_disable 1
+    setprop debug.renderengine.backend skiavkthreaded
+    setprop debug.hwui.renderer skiavk
+    setprop persist.graphics.egl angle
+    setprop debug.angle.backend vulkan
+    setprop persist.bluetooth.a2dp_offload.disabled true
+
+on post-fs-data
+    exec - root root -- /system/bin/sh /debug_ramdisk/ack618-setup.sh
+
+on property:sys.boot_completed=1
+    exec - root root -- /system/bin/sh -c "[ -c /dev/fastrpc-sdsp ] && ln -sf /dev/fastrpc-sdsp /dev/adsprpc-smd && ln -sf /dev/fastrpc-sdsp /dev/sdsprpc-smd && chmod 0666 /dev/fastrpc-sdsp /dev/adsprpc-smd /dev/sdsprpc-smd; ln -sf /dev/snd/pcmC0D4p /dev/snd/pcmC0D9p; ln -sf /dev/snd/pcmC0D7p /dev/snd/pcmC0D13p; tinymix 'LCV DSP1 Preload Switch' 1; tinymix 'RCV DSP1 Preload Switch' 1; tinymix 'LCV PCM Source' 'DSP'; tinymix 'RCV PCM Source' 'DSP'; tinymix 'LCV Digital PCM Volume' 800; tinymix 'RCV Digital PCM Volume' 800; tinymix 'LCV Analog PCM Volume' 10; tinymix 'RCV Analog PCM Volume' 10"

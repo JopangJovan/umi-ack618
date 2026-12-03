@@ -1,0 +1,127 @@
+#!/system/bin/sh
+LOG=/data/local/tmp/ack618_setup.log
+echo "=== ack618-setup on $(uname -r) ===" > "$LOG"
+/debug_ramdisk/resetprop ro.hardware.egl angle 2>>"$LOG"
+/debug_ramdisk/resetprop ro.hwui.use_vulkan true 2>>"$LOG"
+/debug_ramdisk/resetprop debug.hwui.renderer skiavk 2>>"$LOG"
+/debug_ramdisk/resetprop ro.bluetooth.a2dp_offload.supported false 2>>"$LOG"
+/debug_ramdisk/resetprop persist.bluetooth.a2dp_offload.disabled true 2>>"$LOG"
+
+mkdir -p /data/vendor/firmware/update /data/vendor/firmware/update/cirrus
+for pat in adsp slpi cdsp venus; do
+  for f in /vendor/firmware_mnt/image/${pat}.*; do
+    [ -f "$f" ] && ln -sf "$f" /data/vendor/firmware/update/$(basename "$f")
+  done
+done
+# AW8697 SRAM waveform firmware + CS35L41 DSP1 Speaker Protection + EQ firmware
+[ -f /vendor/firmware/aw8697_haptic.bin ] && cp -f /vendor/firmware/aw8697_haptic.bin /data/vendor/firmware/update/aw8697_haptic.bin
+if [ -f /vendor/firmware/cs35l41-dsp1-spk-prot-revb2.wmfw ]; then
+  rm -f /data/vendor/firmware/update/cirrus/cs35l41-dsp1-spk-prot.wmfw /data/vendor/firmware/update/cirrus/cs35l41-dsp1-spk-prot.bin
+  cp -f /vendor/firmware/cs35l41-dsp1-spk-prot-revb2.wmfw /data/vendor/firmware/update/cirrus/cs35l41-dsp1-spk-prot.wmfw
+  cp -f /vendor/firmware/cs35l41-dsp1-spk-prot-revb2.bin /data/vendor/firmware/update/cirrus/cs35l41-dsp1-spk-prot.bin
+  chmod 0644 /data/vendor/firmware/update/cirrus/* /data/vendor/firmware/update/aw8697_haptic.bin 2>/dev/null || true
+fi
+
+mkdir -p /data/vendor/firmware/update/qca /data/vendor/firmware/update/ath11k/QCA6390/hw2.0
+ln -sf /vendor/bt_firmware/image/htbtfw20.tlv /data/vendor/firmware/update/qca/htbtfw20.tlv
+ln -sf /vendor/bt_firmware/image/htnv20.bin /data/vendor/firmware/update/qca/htnv20.bin
+touch /dev/wlan && chmod 0666 /dev/wlan
+setprop wlan.driver.status ok
+
+# AW8697 haptic sysfs permissions for ColorOS 17 vibrator-service
+for node in activate duration gain vmax state index ram_vbat_comp activate_mode effect_id auto_boost seq loop rtp; do
+  chmod 0666 "/sys/bus/i2c/devices/2-005a/$node" 2>/dev/null || true
+  chown system:system "/sys/bus/i2c/devices/2-005a/$node" 2>/dev/null || true
+done
+
+# Goodix Optical FOD + Xiaomi Touch FOD bridge permissions
+chmod 0666 /dev/goodix_fp /dev/xiaomi-touch 2>/dev/null || true
+chown system:system /dev/goodix_fp /dev/xiaomi-touch 2>/dev/null || true
+
+# Expose QCA6390 UART to Android Bluetooth HAL (/dev/ttyHS0)
+for tty in /dev/ttyHS1 /dev/ttyHS0 /dev/ttyMSM1; do
+  if [ -c "$tty" ]; then
+    [ "$tty" != "/dev/ttyHS0" ] && ln -sf "$tty" /dev/ttyHS0
+    chmod 0666 "$tty" /dev/btpower 2>/dev/null || true
+    chown bluetooth:bluetooth "$tty" /dev/btpower 2>/dev/null || true
+    break
+  fi
+done
+
+# Auto-boot ADSP/SLPI/CDSP remoteprocs
+for rp in /sys/class/remoteproc/remoteproc*; do
+  if [ -w "$rp/state" ] && [ "$(cat "$rp/state" 2>/dev/null)" = "offline" ]; then
+    echo start > "$rp/state" 2>>"$LOG" &
+  fi
+done
+sleep 1
+for pair in "fastrpc-sdsp:adsprpc-smd" "fastrpc-sdsp:sdsprpc-smd" "fastrpc-cdsp:cdsprpc-smd"; do
+  src="/dev/${pair%%:*}"
+  dst="/dev/${pair##*:}"
+  if [ -c "$src" ]; then
+    ln -sf "$src" "$dst"
+    chmod 0666 "$src" "$dst" 2>/dev/null || true
+  fi
+done
+
+if [ -f /data/vendor/firmware/update/ath11k/QCA6390/hw2.0/amss.bin ] && [ ! -e /sys/class/net/wlan0 ]; then
+  echo 0000:01:00.0 > /sys/bus/pci/drivers/ath11k_pci/bind 2>/dev/null || true
+fi
+
+MODDIR=/data/adb/modules/umi_ack618_gfx
+mkdir -p /data/vendor/display/hwc3
+if [ -f "$MODDIR/files/android.hardware.composer.hwc3-service.drm" ]; then
+  cp "$MODDIR/files/android.hardware.composer.hwc3-service.drm" /data/vendor/display/hwc3/hwc3-drm
+  chmod 0755 /data/vendor/display /data/vendor/display/hwc3 /data/vendor/display/hwc3/hwc3-drm
+  chown system:graphics /data/vendor/display/hwc3 /data/vendor/display/hwc3/hwc3-drm
+  chcon u:object_r:hal_graphics_composer_default_exec:s0 /data/vendor/display/hwc3/hwc3-drm
+fi
+cp /debug_ramdisk/run-hwc3.sh /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
+chmod 0755 /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
+chown system:graphics /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
+chcon u:object_r:hal_graphics_composer_default_exec:s0 /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
+mount --bind /data/vendor/display/hwc3/run-hwc3.sh /vendor/bin/hw/vendor.qti.hardware.display.composer-service 2>>"$LOG"
+
+cp /debug_ramdisk/sound_trigger.primary.kona.so /data/vendor/display/hwc3/sound_trigger.primary.kona.so 2>>"$LOG"
+chmod 0644 /data/vendor/display/hwc3/sound_trigger.primary.kona.so 2>>"$LOG"
+chcon u:object_r:vendor_file:s0 /data/vendor/display/hwc3/sound_trigger.primary.kona.so 2>>"$LOG"
+mount --bind /data/vendor/display/hwc3/sound_trigger.primary.kona.so /vendor/lib/hw/sound_trigger.primary.kona.so 2>>"$LOG"
+if [ -f /data/vendor/display/hwc3/libacdbloader.so ]; then
+  mount --bind /data/vendor/display/hwc3/libacdbloader.so /vendor/lib/libacdbloader.so 2>>"$LOG"
+fi
+if [ -f /data/vendor/display/hwc3/audio_policy_configuration.xml ]; then
+  mount --bind /data/vendor/display/hwc3/audio_policy_configuration.xml /vendor/etc/audio/audio_policy_configuration.xml 2>>"$LOG"
+  mount --bind /data/vendor/display/hwc3/audio_policy_configuration.xml /vendor/etc/audio_policy_configuration.xml 2>>"$LOG"
+fi
+if [ -f /data/vendor/display/hwc3/mixer_paths_overlay_static.xml ]; then
+  mount --bind /data/vendor/display/hwc3/mixer_paths_overlay_static.xml /vendor/etc/mixer_paths_overlay_static.xml 2>>"$LOG"
+fi
+
+if [ -f "$MODDIR/files/vulkan.freedreno.so" ]; then
+  cp "$MODDIR/files/vulkan.freedreno.so" /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
+  chmod 0644 /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
+  chcon u:object_r:same_process_hal_file:s0 /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
+  mount --bind /data/vendor/display/hwc3/vulkan.freedreno.so /vendor/lib64/hw/vulkan.adreno.so 2>>"$LOG"
+fi
+
+# Silence crash-looping vendor HALs that depend on not-yet-ported drivers (sscrpcd & fingerprint HAL now ENABLED!)
+for bin in /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64 \
+           /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
+           /vendor/bin/feature_enabler_client \
+           /vendor/bin/hw/vendor.display.color@1.0-service \
+           /vendor/bin/adsprpcd /vendor/bin/cdsprpcd \
+           /vendor/bin/tftp_server \
+           /vendor/bin/hw/vendor.xiaomi.hardware.citsensorservice@1.1-service \
+           /vendor/bin/msm_irqbalance /vendor/bin/pm-service /vendor/bin/pm-proxy \
+           /vendor/bin/adpl /vendor/bin/qti /vendor/bin/ATFWD-daemon \
+           /vendor/bin/hw/qcrild; do
+  if [ -f "$bin" ]; then
+    base=$(basename "$bin")
+    cp /debug_ramdisk/sleep-stub.sh "/data/vendor/display/hwc3/stub_$base"
+    chmod 0755 "/data/vendor/display/hwc3/stub_$base"
+    chcon --reference="$bin" "/data/vendor/display/hwc3/stub_$base" 2>/dev/null || chcon u:object_r:vendor_file:s0 "/data/vendor/display/hwc3/stub_$base"
+    mount --bind "/data/vendor/display/hwc3/stub_$base" "$bin" 2>>"$LOG"
+  fi
+done
+
+echo "DONE ro.hardware.egl=$(getprop ro.hardware.egl)" >> "$LOG"

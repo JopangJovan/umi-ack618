@@ -249,5 +249,9 @@ before, after = s[:idx], s[idx:]
 if old_switch not in after:
     raise SystemExit("Could not find switch (cmd) in fastrpc_device_ioctl")
 after = after.replace(old_switch, new_switch, 1)
+old_misc = "\terr = misc_register(&fdev->miscdev);"
+new_misc = "\tfdev->miscdev.mode = 0666;\n\terr = misc_register(&fdev->miscdev);"
+if old_misc in after:
+    after = after.replace(old_misc, new_misc, 1)
 p.write_text(before + after)
-print("Patched drivers/misc/fastrpc.c with Qualcomm 4.19 FastRPC ioctl compatibility (priority dispatch)")
+print("Patched drivers/misc/fastrpc.c with Qualcomm 4.19 FastRPC ioctl compatibility + 0666 mode")
