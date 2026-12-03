@@ -725,6 +725,13 @@
 	status = "okay";
 };
 
+&pon {
+	mode-normal = <0x0>;
+	mode-recovery = <0x1>;
+	mode-bootloader = <0x2>;
+	mode-rtc = <0x3>;
+};
+
 &pm8150l_flash {
 	status = "okay";
 

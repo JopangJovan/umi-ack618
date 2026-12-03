@@ -249,9 +249,18 @@ before, after = s[:idx], s[idx:]
 if old_switch not in after:
     raise SystemExit("Could not find switch (cmd) in fastrpc_device_ioctl")
 after = after.replace(old_switch, new_switch, 1)
+old_name = """\tfdev->miscdev.name = devm_kasprintf(dev, GFP_KERNEL, "fastrpc-%s%s",
+\t\t\t\t\t    domain, is_secured ? "-secure" : "");"""
+new_name = """\tif (!is_secured && !strcmp(domain, "sdsp"))
+\t\tfdev->miscdev.name = "adsprpc-smd";
+\telse
+\t\tfdev->miscdev.name = devm_kasprintf(dev, GFP_KERNEL, "fastrpc-%s%s",
+\t\t\t\t\t\t    domain, is_secured ? "-secure" : "");"""
+if old_name in after:
+    after = after.replace(old_name, new_name, 1)
 old_misc = "\terr = misc_register(&fdev->miscdev);"
 new_misc = "\tfdev->miscdev.mode = 0666;\n\terr = misc_register(&fdev->miscdev);"
 if old_misc in after:
     after = after.replace(old_misc, new_misc, 1)
 p.write_text(before + after)
-print("Patched drivers/misc/fastrpc.c with Qualcomm 4.19 FastRPC ioctl compatibility + 0666 mode")
+print("Patched drivers/misc/fastrpc.c with Qualcomm 4.19 FastRPC ioctl compatibility + adsprpc-smd name")

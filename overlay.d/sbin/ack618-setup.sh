@@ -57,7 +57,7 @@ for rp in /sys/class/remoteproc/remoteproc*; do
   fi
 done
 sleep 1
-for pair in "fastrpc-sdsp:adsprpc-smd" "fastrpc-sdsp:sdsprpc-smd" "fastrpc-cdsp:cdsprpc-smd"; do
+for pair in "adsprpc-smd:sdsprpc-smd" "fastrpc-cdsp:cdsprpc-smd"; do
   src="/dev/${pair%%:*}"
   dst="/dev/${pair##*:}"
   if [ -c "$src" ]; then
