@@ -112,15 +112,22 @@ static void aw8697_hw_play_cont(struct aw8697_haptic *h, u32 duration_ms)
 	if (drv_lvl > 0x7f)
 		drv_lvl = 0x7f;
 
-	/* Wake from standby, select CONT mode, LRA */
+	/* Wake from standby, select LRA (WORK_MODE=0), CONT mode, boost enabled */
 	regmap_update_bits(h->regmap, AW8697_REG_SYSCTRL,
+			   AW8697_SYSCTRL_WORK_MODE_MASK |
 			   AW8697_SYSCTRL_STANDBY_MASK |
 			   AW8697_SYSCTRL_PLAY_MODE_MASK |
 			   AW8697_SYSCTRL_BST_MODE_MASK,
 			   AW8697_SYSCTRL_PLAY_MODE_CONT |
 			   AW8697_SYSCTRL_BST_MODE_MASK);
 
-	/* 170 Hz LRA preset (24000 / 170 = 141 => f_pre) */
+	/* 170 Hz LRA preset from umi stock DT (vib_f0_pre = 0x06a4) */
+	regmap_write(h->regmap, AW8697_REG_BSTCFG, 0x1f);
+	regmap_write(h->regmap, AW8697_REG_F_PRE_H, 0x06);
+	regmap_write(h->regmap, AW8697_REG_F_PRE_L, 0xa4);
+	regmap_write(h->regmap, AW8697_REG_TD_H, 0x00);
+	regmap_write(h->regmap, AW8697_REG_TD_L, 0xf0);
+	regmap_write(h->regmap, AW8697_REG_TSET, 0x12);
 	regmap_write(h->regmap, AW8697_REG_CONT_CTRL, 0x4c);
 	regmap_write(h->regmap, AW8697_REG_DRV_LVL, drv_lvl);
 	regmap_write(h->regmap, AW8697_REG_DRV_LVL_OV, 0x7f);
@@ -162,15 +169,29 @@ static void aw8697_play_work_fn(struct work_struct *work)
 static int aw8697_ff_play(struct input_dev *dev, void *data, struct ff_effect *effect)
 {
 	struct aw8697_haptic *h = input_get_drvdata(dev);
-	u32 mag = effect->u.rumble.strong_magnitude;
+	u32 mag = 0;
 
-	if (!mag)
-		mag = effect->u.rumble.weak_magnitude;
+	switch (effect->type) {
+	case FF_RUMBLE:
+		mag = effect->u.rumble.strong_magnitude ?: effect->u.rumble.weak_magnitude;
+		break;
+	case FF_PERIODIC:
+		mag = abs(effect->u.periodic.magnitude) * 2;
+		break;
+	case FF_CONSTANT:
+		mag = abs(effect->u.constant.level) * 2;
+		break;
+	default:
+		break;
+	}
+
+	if (mag > 0xffff)
+		mag = 0xffff;
 
 	if (mag) {
 		h->gain = (mag * 0x80) / 0xffff;
-		if (h->gain < 0x18)
-			h->gain = 0x18;
+		if (h->gain < 0x20)
+			h->gain = 0x20;
 		h->duration = effect->replay.length ? effect->replay.length : 30;
 	} else {
 		h->duration = 0;
@@ -434,6 +455,10 @@ static int aw8697_probe(struct i2c_client *client)
 	h->input_dev->id.bustype = BUS_I2C;
 	input_set_drvdata(h->input_dev, h);
 	input_set_capability(h->input_dev, EV_FF, FF_RUMBLE);
+	input_set_capability(h->input_dev, EV_FF, FF_PERIODIC);
+	input_set_capability(h->input_dev, EV_FF, FF_CONSTANT);
+	input_set_capability(h->input_dev, EV_FF, FF_SINE);
+	input_set_capability(h->input_dev, EV_FF, FF_CUSTOM);
 
 	ret = input_ff_create_memless(h->input_dev, NULL, aw8697_ff_play);
 	if (ret)
