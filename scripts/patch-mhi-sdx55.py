@@ -39,27 +39,25 @@ new_ch = """static const struct mhi_channel_config modem_qcom_v1_mhi_channels[] 
 \tMHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA", 128, 0),
 \tMHI_CHANNEL_CONFIG_DL_SBL(3, "SAHARA", 128, 0),
 \tMHI_CHANNEL_CONFIG_UL(4, "DIAG", 16, 1),
-\tMHI_CHANNEL_CONFIG_DL(5, "DIAG", 16, 1),
-\tMHI_CHANNEL_CONFIG_UL(10, "EFS", 32, 0),
-\tMHI_CHANNEL_CONFIG_DL(11, "EFS", 32, 0),"""
+\tMHI_CHANNEL_CONFIG_DL(5, "DIAG", 16, 1),"""
 old_ch_full = """static const struct mhi_channel_config modem_qcom_v1_mhi_channels[] = {
 \tMHI_CHANNEL_CONFIG_UL(4, "DIAG", 16, 1),
 \tMHI_CHANNEL_CONFIG_DL(5, "DIAG", 16, 1),"""
 if old_ch_full in s:
     s = s.replace(old_ch_full, new_ch, 1)
-    print("Added SAHARA (2/3, 128 desc) + EFS (10/11) to modem_qcom_v1_mhi_channels")
-elif 'MHI_CHANNEL_CONFIG_UL(10, "EFS"' in s:
-    print("SAHARA + EFS channels already present in modem_qcom_v1_mhi_channels")
+    print("Added SAHARA (2/3, 128 desc) to modem_qcom_v1_mhi_channels")
+elif 'MHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA", 128, 0)' in s:
+    print("SAHARA channels already present in modem_qcom_v1_mhi_channels")
 else:
     raise SystemExit("Could not find modem_qcom_v1_mhi_channels in pci_generic.c")
 
 old_ipcr = """\tMHI_CHANNEL_CONFIG_UL(20, "IPCR", 8, 0),
 \tMHI_CHANNEL_CONFIG_DL(21, "IPCR", 8, 0),"""
-new_ipcr = """\tMHI_CHANNEL_CONFIG_UL(20, "IPCR", 64, 0),
-\tMHI_CHANNEL_CONFIG_DL(21, "IPCR", 64, 0),"""
+new_ipcr = """\tMHI_CHANNEL_CONFIG_UL(20, "IPCR", 32, 2),
+\tMHI_CHANNEL_CONFIG_DL(21, "IPCR", 32, 3),"""
 if old_ipcr in s:
     s = s.replace(old_ipcr, new_ipcr, 1)
-    print("Bumped IPCR (20/21) ring size 8 -> 64 in modem_qcom_v1_mhi_channels")
+    print("Moved IPCR (20/21) to dedicated SW event rings 2/3 (32 desc)")
 
 old_pm = """\tcase MHI_CB_EE_MISSION_MODE:
 \t\tpm_runtime_allow(&pdev->dev);

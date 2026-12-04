@@ -41,6 +41,23 @@ chmod 0666 /dev/goodix_fp /dev/xiaomi-touch 2>/dev/null || true
 chown system:system /dev/goodix_fp /dev/xiaomi-touch 2>/dev/null || true
 echo 0 > /data/local/tmp/fod-display-ready 2>/dev/null || true
 chmod 0666 /data/local/tmp/fod-display-ready 2>/dev/null || true
+cat << 'FODEOF' > /data/local/tmp/fod-hbm.sh
+#!/system/bin/sh
+HBM=/sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/fod_hbm
+prev=0
+while true; do
+  r=$(cat /data/local/tmp/fod-display-ready 2>/dev/null)
+  t=$(cat /data/local/tmp/fodbridge-touch 2>/dev/null)
+  want=0
+  [ "$r" = "1" ] && [ "$t" = "1" ] && want=1
+  if [ "$want" != "$prev" ] && [ -w "$HBM" ]; then
+    echo "$want" > "$HBM"
+    prev=$want
+  fi
+  sleep 0.05
+done
+FODEOF
+chmod 0755 /data/local/tmp/fod-hbm.sh
 
 # Expose QCA6390 UART to Android Bluetooth HAL (/dev/ttyHS0)
 for tty in /dev/ttyHS1 /dev/ttyHS0 /dev/ttyMSM1; do
@@ -72,6 +89,12 @@ if [ -f /data/vendor/firmware/update/ath11k/QCA6390/hw2.0/amss.bin ] && [ ! -e /
   echo 0000:01:00.0 > /sys/bus/pci/drivers/ath11k_pci/bind 2>/dev/null || true
 fi
 if [ -f /data/vendor/firmware/update/qcom/sdx55m/sbl1.mbn ] && [ -e /sys/bus/pci/devices/0002:01:00.0 ]; then
+  # Disable PCIe2 ASPM L0s/L1 (stock DTB sets qcom,no-l0s-supported; L0s/L1 causes SDES)
+  for f in l0s_aspm l1_aspm l1_1_aspm l1_2_aspm l1_1_pcipm l1_2_pcipm; do
+    echo 0 > "/sys/bus/pci/devices/0002:01:00.0/link/$f" 2>/dev/null || true
+  done
+  echo on > /sys/bus/pci/devices/0002:01:00.0/power/control 2>/dev/null || true
+  echo on > /sys/bus/pci/devices/0002:00:00.0/power/control 2>/dev/null || true
   echo 0002:01:00.0 > /sys/bus/pci/drivers/mhi-pci-generic/unbind 2>/dev/null || true
   sleep 1
   echo 0002:01:00.0 > /sys/bus/pci/drivers/mhi-pci-generic/bind 2>/dev/null || true
@@ -106,8 +129,10 @@ if [ -f /data/vendor/firmware/update/qcom/sdx55m/sbl1.mbn ] && [ -e /sys/bus/pci
       -s 41:/vendor/firmware_mnt/image/sdx55m/devcfg.mbn \
       -s 42:/vendor/firmware_mnt/image/sdx55m/sec.elf >> "$LOG" 2>&1
     echo "SDX55M ks exit=$?" >> "$LOG"
-    # Prevent mhi-pci-generic M3 runtime autosuspend from resetting SDX55M after MISSION MODE
+    # Hold MHI0 device_wake=1 (keep SDX55M locked in M0 so it never drops into M1/M2/L1ss)
+    mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
     sleep 1
+    echo 1 > /sys/kernel/debug/mhi/mhi0/device_wake 2>/dev/null || true
     echo on > /sys/bus/pci/devices/0002:01:00.0/power/control 2>/dev/null || true
     echo on > /sys/bus/pci/devices/0002:00:00.0/power/control 2>/dev/null || true
     [ -c /dev/wwan0firehose0 ] && ln -sf /dev/wwan0firehose0 /dev/mhi_pipe_10

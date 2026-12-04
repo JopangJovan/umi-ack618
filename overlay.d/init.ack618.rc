@@ -25,8 +25,8 @@ on property:sys.boot_completed=1
     exec - root root -- /system/bin/sh -c "[ -c /dev/adsprpc-smd ] && ln -sf /dev/adsprpc-smd /dev/sdsprpc-smd; ln -sf /dev/snd/pcmC0D4p /dev/snd/pcmC0D9p; ln -sf /dev/snd/pcmC0D7p /dev/snd/pcmC0D13p; ln -sf /dev/snd/pcmC0D6c /dev/snd/pcmC0D12c; ln -sf /dev/snd/pcmC0D7c /dev/snd/pcmC0D13c; tinymix 'LCV DSP1 Preload Switch' 1; tinymix 'RCV DSP1 Preload Switch' 1; tinymix 'LCV PCM Source' 'DSP'; tinymix 'RCV PCM Source' 'DSP'; tinymix 'LCV Digital PCM Volume' 817; tinymix 'RCV Digital PCM Volume' 817; tinymix 'LCV Analog PCM Volume' 12; tinymix 'RCV Analog PCM Volume' 12; tinymix 'ADC1 Switch' 1; tinymix 'ADC4 Switch' 1; tinymix 'TX0 MODE' 'ADC_NORMAL'; tinymix 'TX3 MODE' 'ADC_NORMAL'"
     start ack618_fod_hbm
 
-service ack618_fod_hbm /system/bin/sh -c "HBM=/sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/fod_hbm; prev=0; while true; do r=$(cat /data/local/tmp/fod-display-ready 2>/dev/null); t=$(cat /data/local/tmp/fodbridge-touch 2>/dev/null); want=0; [ \"\$r\" = 1 ] && [ \"\$t\" = 1 ] && want=1; if [ \"\$want\" != \"\$prev\" ] && [ -w \"\$HBM\" ]; then echo \"\$want\" > \"\$HBM\"; prev=\$want; fi; sleep 0.05; done"
+service ack618_fod_hbm /system/bin/sh /data/local/tmp/fod-hbm.sh
     user root
     group root
-    seclabel u:r:su:s0
+    seclabel u:r:init:s0
     disabled

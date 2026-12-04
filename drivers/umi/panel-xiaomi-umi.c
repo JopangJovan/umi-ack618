@@ -587,13 +587,31 @@ static const struct drm_panel_funcs umi_panel_funcs = {
 static int umi_panel_bl_update(struct backlight_device *bl)
 {
 	struct umi_panel *ctx = bl_get_data(bl);
-	u32 level;
+	u32 min_bl = ctx->cfg.bl_min ?: 2;
+	u32 max_bl = ctx->cfg.bl_max ?: 0x7ff;
+	u32 raw, level;
 
 	if (ctx->cfg.no_init)
 		return 0;
 
-	level = clamp_t(u32, backlight_get_brightness(bl),
-			ctx->cfg.bl_min ?: 1, ctx->cfg.bl_max ?: 0x7ff);
+	raw = backlight_get_brightness(bl);
+	if (raw == 0) {
+		level = 0;
+	} else if (raw <= 500) {
+		/* Direct low-level sysfs writes stay linearly dim (2..8) */
+		level = min_bl + (raw * 6) / 500;
+	} else {
+		/*
+		 * ColorOS 17 + hwc3-drm maps the 0%..100% slider to ~554..1963.
+		 * Remap 500..1963 across the full 2..2047 OLED range with a
+		 * quadratic (gamma ~2.0) curve for natural perceptual dimming.
+		 */
+		u32 num = min_t(u32, raw - 500, 1463);
+		u64 sq = (u64)num * num;
+
+		level = min_bl + (u32)div_u64(sq * (max_bl - min_bl), 1463ULL * 1463ULL);
+	}
+	level = clamp_t(u32, level, raw ? min_bl : 0, max_bl);
 	/* Samsung AMOLED panels expect big-endian 16-bit DCS 0x51 [high, low] */
 	return mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, level);
 }
