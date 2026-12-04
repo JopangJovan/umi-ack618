@@ -43,7 +43,8 @@ echo 0 > /data/local/tmp/fod-display-ready 2>/dev/null || true
 chmod 0666 /data/local/tmp/fod-display-ready 2>/dev/null || true
 cat << 'FODEOF' > /data/local/tmp/fod-hbm.sh
 #!/system/bin/sh
-HBM=/sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/fod_hbm
+HBM=/sys/class/drm/card0-DSI-1/fod_ui_ready
+[ ! -e "$HBM" ] && HBM=/sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/fod_hbm
 prev=0
 while true; do
   r=$(cat /data/local/tmp/fod-display-ready 2>/dev/null)
@@ -150,6 +151,7 @@ for dsi_conn in /sys/class/drm/card*-DSI-1; do
 done
 chmod 0666 /sys/class/backlight/panel0-backlight/brightness \
            /sys/class/backlight/panel0-backlight/bl_power \
+           /sys/class/drm/card0-DSI-1/fod_ui_ready \
            /sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/fod_hbm 2>/dev/null || true
 
 MODDIR=/data/adb/modules/umi_ack618_gfx

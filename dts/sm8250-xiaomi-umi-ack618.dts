@@ -276,6 +276,10 @@
 };
 
 /* --- Native 90Hz OLED Display (DPU + DSI0 + DSC + Hardware Backlight + FOD HBM) --- */
+&framebuffer {
+	status = "disabled";
+};
+
 &tlmm {
 	mdss_te_default: mdss-te-default-state {
 		pins = "gpio66";

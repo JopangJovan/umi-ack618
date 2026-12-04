@@ -111,6 +111,7 @@ struct mipi_dsi_device *dsi;
 	struct backlight_device *bl;
 	struct drm_connector *connector;
 	bool fod_hbm_enabled;
+	bool fod_conn_attr_created;
 	struct umi_panel_cfg cfg;
 };
 
@@ -546,6 +547,9 @@ static int umi_panel_add_mode(struct umi_panel *ctx,
 	return 1;
 }
 
+static struct umi_panel *g_umi_panel;
+static struct device_attribute dev_attr_fod_ui_ready;
+
 static int umi_panel_get_modes(struct drm_panel *panel,
 			       struct drm_connector *connector)
 {
@@ -557,6 +561,11 @@ static int umi_panel_get_modes(struct drm_panel *panel,
 		return -EINVAL;
 
 	ctx->connector = connector;
+	g_umi_panel = ctx;
+	if (!ctx->fod_conn_attr_created && connector->kdev) {
+		if (device_create_file(connector->kdev, &dev_attr_fod_ui_ready) == 0)
+			ctx->fod_conn_attr_created = true;
+	}
 	connector->display_info.width_mm = ctx->cfg.width_mm;
 	connector->display_info.height_mm = ctx->cfg.height_mm;
 
@@ -598,18 +607,18 @@ static int umi_panel_bl_update(struct backlight_device *bl)
 	if (raw == 0) {
 		level = 0;
 	} else if (raw <= 500) {
-		/* Direct low-level sysfs writes stay linearly dim (2..8) */
-		level = min_bl + (raw * 6) / 500;
+		/* Keep low-end >= 30 so Samsung AMOLED avoids sub-2-nit purple tint */
+		level = 30;
 	} else {
 		/*
 		 * ColorOS 17 + hwc3-drm maps the 0%..100% slider to ~554..1963.
-		 * Remap 500..1963 across the full 2..2047 OLED range with a
-		 * quadratic (gamma ~2.0) curve for natural perceptual dimming.
+		 * Remap 500..1963 across 30..2047 with a quadratic gamma curve.
 		 */
+		u32 floor_bl = max_t(u32, min_bl, 30);
 		u32 num = min_t(u32, raw - 500, 1463);
 		u64 sq = (u64)num * num;
 
-		level = min_bl + (u32)div_u64(sq * (max_bl - min_bl), 1463ULL * 1463ULL);
+		level = floor_bl + (u32)div_u64(sq * (max_bl - floor_bl), 1463ULL * 1463ULL);
 	}
 	level = clamp_t(u32, level, raw ? min_bl : 0, max_bl);
 	/* Samsung AMOLED panels expect big-endian 16-bit DCS 0x51 [high, low] */
@@ -748,25 +757,11 @@ static ssize_t umi_panel_dsi_store(struct device *dev,
 }
 static DEVICE_ATTR(dsi, 0200, NULL, umi_panel_dsi_store);
 
-static ssize_t fod_hbm_show(struct device *dev, struct device_attribute *attr,
-			    char *buf)
+static int umi_panel_apply_fod_hbm(struct umi_panel *ctx, bool enable)
 {
-	struct umi_panel *ctx = dev_get_drvdata(dev);
-
-	return sysfs_emit(buf, "%d\n", ctx->fod_hbm_enabled ? 1 : 0);
-}
-
-static ssize_t fod_hbm_store(struct device *dev, struct device_attribute *attr,
-			     const char *buf, size_t count)
-{
-	struct umi_panel *ctx = dev_get_drvdata(dev);
-	unsigned int val;
 	int ret;
 
-	if (kstrtouint(buf, 0, &val))
-		return -EINVAL;
-
-	if (val) {
+	if (enable) {
 		if (!ctx->cfg.hbm_fod_on_seq || ctx->cfg.hbm_fod_on_seq_len <= 0)
 			return -EOPNOTSUPP;
 		ret = umi_panel_send_seq(ctx, "hbm-fod-on",
@@ -787,9 +782,55 @@ static ssize_t fod_hbm_store(struct device *dev, struct device_attribute *attr,
 		if (ctx->bl)
 			backlight_update_status(ctx->bl);
 	}
-	return count;
+	if (ctx->connector && ctx->connector->kdev && ctx->fod_conn_attr_created)
+		sysfs_notify(&ctx->connector->kdev->kobj, NULL, "fod_ui_ready");
+	return 0;
+}
+
+static ssize_t fod_hbm_show(struct device *dev, struct device_attribute *attr,
+			    char *buf)
+{
+	struct umi_panel *ctx = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", ctx->fod_hbm_enabled ? 1 : 0);
+}
+
+static ssize_t fod_hbm_store(struct device *dev, struct device_attribute *attr,
+			     const char *buf, size_t count)
+{
+	struct umi_panel *ctx = dev_get_drvdata(dev);
+	unsigned int val;
+	int ret;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+
+	ret = umi_panel_apply_fod_hbm(ctx, !!val);
+	return ret ? ret : count;
 }
 static DEVICE_ATTR(fod_hbm, 0664, fod_hbm_show, fod_hbm_store);
+
+static ssize_t fod_ui_ready_show(struct device *dev, struct device_attribute *attr,
+				 char *buf)
+{
+	return sysfs_emit(buf, "%d\n", (g_umi_panel && g_umi_panel->fod_hbm_enabled) ? 1 : 0);
+}
+
+static ssize_t fod_ui_ready_store(struct device *dev, struct device_attribute *attr,
+				  const char *buf, size_t count)
+{
+	unsigned int val;
+	int ret;
+
+	if (!g_umi_panel)
+		return -ENODEV;
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+
+	ret = umi_panel_apply_fod_hbm(g_umi_panel, !!val);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR(fod_ui_ready, 0664, fod_ui_ready_show, fod_ui_ready_store);
 
 /* ------------------------------------------------------------------ DT */
 
