@@ -302,8 +302,10 @@ def main():
             if s.endswith("{"):
                 depth += 1
                 cur_node_name = s[:-1].strip()
-                # Avoid colliding with mainline cci@ac4f000 / cci@ac50000 node names
+                # Avoid colliding with mainline cci@ac4f000 / cci@ac50000 or ABL DTBO qcom,cam-res-mgr
                 node_hdr = cur_node_name
+                if node_hdr == "qcom,cam-res-mgr":
+                    node_hdr = "qcom,cam-res-mgr-umi"
                 if idx in ph_by_header_idx:
                     out_lines.append(f"{indent}{ph_by_header_idx[idx]}: {node_hdr} {{")
                 else:

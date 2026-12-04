@@ -1946,7 +1946,7 @@
 		status = "ok";
 	};
 
-	qcom,cam-res-mgr {
+	qcom,cam-res-mgr-umi {
 		compatible = "qcom,cam-res-mgr";
 		status = "ok";
 	};

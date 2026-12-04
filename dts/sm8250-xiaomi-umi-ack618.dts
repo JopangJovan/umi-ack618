@@ -175,10 +175,14 @@
 	/delete-property/ dma-names;
 
 	ir-spi@0 {
-		compatible = "ir-spi";
+		compatible = "ir-spi-led";
 		reg = <0>;
 		spi-max-frequency = <19200000>;
 	};
+};
+
+&pm8150b_typec {
+	vdd-vbus-supply = <&pm8150b_vbus>;
 };
 
 /* Expose uart6 as /dev/ttyHS* for Android vendor.qti.bluetooth@1.0 instead of serdev hci0 */
