@@ -312,6 +312,10 @@ def main():
                     out_lines.append(f"{indent}{node_hdr} {{")
                 if depth == 1 and gdsc_pd and is_top_soc:
                     out_lines.append(f"{indent}\tpower-domains = <&camcc {gdsc_pd}>;")
+                elif depth == 2 and is_top_soc and any(
+                    node_hdr.startswith(p) for p in ("qcom,cam-sensor@", "qcom,eeprom@", "qcom,ois@")
+                ):
+                    out_lines.append(f"{indent}\tpower-domains = <&camcc TITAN_TOP_GDSC>;")
                 continue
 
             if s == "};":

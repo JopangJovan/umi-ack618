@@ -45,9 +45,9 @@ for node in activate duration gain vmax state index ram_vbat_comp activate_mode 
   chown system:system "/sys/bus/i2c/devices/2-005a/$node" 2>/dev/null || true
 done
 
-# Goodix Optical FOD + Xiaomi Touch permissions (fodbridge/fod-touchcmd disabled)
-chmod 0666 /dev/goodix_fp /dev/xiaomi-touch 2>/dev/null || true
-chown system:system /dev/goodix_fp /dev/xiaomi-touch 2>/dev/null || true
+# Goodix Optical FOD + Xiaomi Touch + IR Blaster permissions (fodbridge/fod-touchcmd disabled)
+chmod 0666 /dev/goodix_fp /dev/xiaomi-touch /dev/lirc0 2>/dev/null || true
+chown system:system /dev/goodix_fp /dev/xiaomi-touch /dev/lirc0 2>/dev/null || true
 echo 0 > /data/local/tmp/fod-display-ready 2>/dev/null || true
 chmod 0666 /data/local/tmp/fod-display-ready 2>/dev/null || true
 if [ -f /data/adb/modules/umi_disable_fodbridge/oplus.product.display_features.xml ] && \

@@ -744,6 +744,24 @@ def adapt_camx(camx_dir: str):
                         "\tcam_soc_util_regulator_disable_default(soc_info);",
                         "\tcam_soc_util_regulator_disable_default(soc_info);\n\tif (soc_info->dev && soc_info->dev->pm_domain && pm_runtime_enabled(soc_info->dev))\n\t\tpm_runtime_put_sync(soc_info->dev);",
                     )
+                if fn == "cam_sensor_util.c":
+                    s2 = "#include <linux/pm_runtime.h>\n" + s2
+                    s2 = s2.replace(
+                        '\tgpio_num_info = ctrl->gpio_num_info;\n\tnum_vreg = soc_info->num_rgltr;',
+                        '\tif (soc_info->dev && soc_info->dev->pm_domain) {\n'
+                        '\t\tif (!pm_runtime_enabled(soc_info->dev))\n'
+                        '\t\t\tpm_runtime_enable(soc_info->dev);\n'
+                        '\t\tpm_runtime_resume_and_get(soc_info->dev);\n'
+                        '\t}\n'
+                        '\tgpio_num_info = ctrl->gpio_num_info;\n\tnum_vreg = soc_info->num_rgltr;',
+                        1,
+                    )
+                    s2 = s2.replace(
+                        '\tcam_sensor_util_request_gpio_table(soc_info, 0);\n\n\treturn 0;',
+                        '\tcam_sensor_util_request_gpio_table(soc_info, 0);\n'
+                        '\tif (soc_info->dev && soc_info->dev->pm_domain && pm_runtime_enabled(soc_info->dev))\n'
+                        '\t\tpm_runtime_put_sync(soc_info->dev);\n\n\treturn 0;',
+                    )
                 if fn == "cam_res_mgr.c":
                     s2 = s2.replace(
                         '#include "cam_res_mgr_private.h"\n',

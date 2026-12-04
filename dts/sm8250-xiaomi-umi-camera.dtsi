@@ -509,6 +509,7 @@
 		};
 
 		camx_qcom_eeprom_0_71f: qcom,eeprom@0 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x00>;
 			compatible = "qcom,eeprom";
 			cam_vio-supply = <&vreg_l7f_1p8>;
@@ -525,6 +526,7 @@
 		};
 
 		camx_qcom_eeprom_1_723: qcom,eeprom@1 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x01>;
 			compatible = "qcom,eeprom";
 			cam_vio-supply = <&vreg_l7f_1p8>;
@@ -557,6 +559,7 @@
 		};
 
 		camx_qcom_ois_1_726: qcom,ois@1 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x01>;
 			compatible = "qcom,ois";
 			cam_vio-supply = <&vreg_l7f_1p8>;
@@ -584,6 +587,7 @@
 		};
 
 		qcom,cam-sensor@0 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x00>;
 			compatible = "qcom,cam-sensor";
 			csiphy-sd-index = <0x00>;
@@ -623,6 +627,7 @@
 		};
 
 		qcom,cam-sensor@1 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x01>;
 			compatible = "qcom,cam-sensor";
 			csiphy-sd-index = <0x03>;
@@ -764,6 +769,7 @@
 		};
 
 		camx_qcom_eeprom_4_72f: qcom,eeprom@4 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x04>;
 			compatible = "qcom,eeprom";
 			csiphy-sd-index = <0x01>;
@@ -796,6 +802,7 @@
 		};
 
 		camx_qcom_eeprom_2_728: qcom,eeprom@2 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x02>;
 			compatible = "qcom,eeprom";
 			cam_vio-supply = <&vreg_l7f_1p8>;
@@ -812,6 +819,7 @@
 		};
 
 		camx_qcom_eeprom_3_729: qcom,eeprom@3 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x03>;
 			compatible = "qcom,eeprom";
 			cam_vio-supply = <&vreg_l7f_1p8>;
@@ -828,6 +836,7 @@
 		};
 
 		qcom,cam-sensor@2 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x02>;
 			compatible = "qcom,cam-sensor";
 			csiphy-sd-index = <0x04>;
@@ -865,6 +874,7 @@
 		};
 
 		qcom,cam-sensor@3 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x03>;
 			compatible = "qcom,cam-sensor";
 			csiphy-sd-index = <0x02>;
@@ -904,6 +914,7 @@
 		};
 
 		qcom,cam-sensor@4 {
+			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x04>;
 			compatible = "qcom,cam-sensor";
 			csiphy-sd-index = <0x01>;
