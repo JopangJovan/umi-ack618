@@ -153,7 +153,7 @@ static int fastrpc_419_do_invoke(struct fastrpc_user *fl, u32 handle, u32 sc,
 		for (i = 0; i < nscalars; i++) {
 			args[i].ptr = ra[i].pv;
 			args[i].length = ra[i].len;
-			args[i].fd = (fds && fds[i] > 0) ? fds[i] : -1;
+			args[i].fd = -1;
 			args[i].attr = 0;
 		}
 	}

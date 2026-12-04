@@ -42,6 +42,19 @@ def main():
             sys.exit(f"enable_irq anchor not found in {p}")
         src = src.replace(old_en, new_en, 1)
 
+    if "Re-latch pclk0 RCG after link_clk_enable" not in src:
+        old_clk = """\tret = cfg_hnd->ops->link_clk_set_rate(msm_host);
+\tif (!ret)
+\t\tret = cfg_hnd->ops->link_clk_enable(msm_host);"""
+        new_clk = """\tret = cfg_hnd->ops->link_clk_set_rate(msm_host);
+\tif (!ret)
+\t\tret = cfg_hnd->ops->link_clk_enable(msm_host);
+\t/* Re-latch pclk0 RCG after link_clk_enable guarantees 7nm DSI PLL is locked */
+\tif (!ret && msm_host->pixel_clk && msm_host->pixel_clk_rate)
+\t\tclk_set_rate(msm_host->pixel_clk, msm_host->pixel_clk_rate);"""
+        if old_clk in src:
+            src = src.replace(old_clk, new_clk, 1)
+
     if "orig_trig = dsi_read(msm_host, REG_DSI_TRIG_CTRL)" not in src:
         old_trig = """\ttriggered = msm_dsi_manager_cmd_xfer_trigger(
 \t\t\t\t\t\tmsm_host->id, dma_base, len);"""

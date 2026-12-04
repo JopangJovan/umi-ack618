@@ -753,3 +753,13 @@
 		flash-max-timeout-us = <1280000>;
 	};
 };
+
+&slpi {
+	glink-edge {
+		fastrpc {
+			compute-cb@3 {
+				qcom,nsessions = <4>;
+			};
+		};
+	};
+};
