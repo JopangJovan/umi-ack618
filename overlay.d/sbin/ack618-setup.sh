@@ -98,11 +98,11 @@ if [ -f /data/vendor/display/hwc3/audio_policy_configuration.xml ]; then
   mount --bind /data/vendor/display/hwc3/audio_policy_configuration.xml /vendor/etc/audio_policy_configuration.xml 2>>"$LOG"
 fi
 if [ -f /data/vendor/display/hwc3/mixer_paths_overlay_static.xml ]; then
-  sed -i 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g' /data/vendor/display/hwc3/mixer_paths_overlay_static.xml 2>>"$LOG"
+  sed -i 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g; s/name="ADC1 Volume" value="6"/name="ADC1 Volume" value="18"/g; s/name="ADC4 Volume" value="6"/name="ADC4 Volume" value="18"/g' /data/vendor/display/hwc3/mixer_paths_overlay_static.xml 2>>"$LOG"
   mount --bind /data/vendor/display/hwc3/mixer_paths_overlay_static.xml /vendor/etc/mixer_paths_overlay_static.xml 2>>"$LOG"
 fi
 if [ -f /vendor/etc/mixer_paths.xml ]; then
-  sed 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g' /vendor/etc/mixer_paths.xml > /data/vendor/display/hwc3/mixer_paths.xml 2>>"$LOG"
+  sed 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g; s/name="ADC1 Volume" value="6"/name="ADC1 Volume" value="18"/g; s/name="ADC4 Volume" value="6"/name="ADC4 Volume" value="18"/g; s/name="TX_DEC0 Volume" value="84"/name="TX_DEC0 Volume" value="102"/g; s/name="TX_DEC1 Volume" value="84"/name="TX_DEC1 Volume" value="102"/g' /vendor/etc/mixer_paths.xml > /data/vendor/display/hwc3/mixer_paths.xml 2>>"$LOG"
   chmod 0644 /data/vendor/display/hwc3/mixer_paths.xml
   chcon u:object_r:vendor_configs_file:s0 /data/vendor/display/hwc3/mixer_paths.xml 2>/dev/null || chcon u:object_r:vendor_file:s0 /data/vendor/display/hwc3/mixer_paths.xml 2>/dev/null || true
   mount --bind /data/vendor/display/hwc3/mixer_paths.xml /vendor/etc/mixer_paths.xml 2>>"$LOG"

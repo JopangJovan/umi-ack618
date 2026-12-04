@@ -167,6 +167,72 @@ out:
 	return err;
 }
 
+static int fastrpc_419_init_create_static(struct fastrpc_user *fl,
+					  const struct fastrpc_419_init *init)
+{
+	struct fastrpc_invoke_args *args;
+	struct fastrpc_phy_page pages[1] = { };
+	char *name;
+	int err;
+	struct {
+		int client_id;
+		u32 namelen;
+		u32 pageslen;
+	} inbuf;
+	u32 sc;
+
+	if (!init->file || !init->filelen || init->filelen > INIT_FILE_NAMELEN_MAX)
+		return fastrpc_init_attach(fl, SENSORS_PD);
+
+	args = kcalloc(FASTRPC_CREATE_STATIC_PROCESS_NARGS, sizeof(*args), GFP_KERNEL);
+	if (!args)
+		return -ENOMEM;
+
+	name = memdup_user((void __user *)(uintptr_t)init->file, init->filelen);
+	if (IS_ERR(name)) {
+		kfree(args);
+		return PTR_ERR(name);
+	}
+
+	inbuf.client_id = fl->client_id;
+	inbuf.namelen = init->filelen;
+	inbuf.pageslen = 0;
+
+	if (init->memlen && !fl->cctx->remote_heap) {
+		err = fastrpc_remote_heap_alloc(fl, fl->sctx->dev, init->memlen,
+						&fl->cctx->remote_heap);
+		if (err) {
+			kfree(name);
+			kfree(args);
+			return err;
+		}
+		inbuf.pageslen = 1;
+	}
+
+	fl->pd = USER_PD;
+	args[0].ptr = (u64)(uintptr_t)&inbuf;
+	args[0].length = sizeof(inbuf);
+	args[0].fd = -1;
+
+	args[1].ptr = (u64)(uintptr_t)name;
+	args[1].length = inbuf.namelen;
+	args[1].fd = -1;
+
+	if (fl->cctx->remote_heap) {
+		pages[0].addr = fl->cctx->remote_heap->dma_addr;
+		pages[0].size = fl->cctx->remote_heap->size;
+	}
+	args[2].ptr = (u64)(uintptr_t)pages;
+	args[2].length = sizeof(*pages);
+	args[2].fd = -1;
+
+	sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_CREATE_STATIC, 3, 0);
+	err = fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE, sc, args);
+	kfree(name);
+	kfree(args);
+	return err;
+}
+
 static bool fastrpc_419_compat_ioctl(struct fastrpc_user *fl, unsigned int cmd,
 				     unsigned long arg, long *out_err)
 {
@@ -204,7 +270,9 @@ static bool fastrpc_419_compat_ioctl(struct fastrpc_user *fl, unsigned int cmd,
 			*out_err = -EFAULT;
 			return true;
 		}
-		if (init.flags == 2 || init.flags == 3)
+		if (init.flags == 2)
+			*out_err = fastrpc_419_init_create_static(fl, &init);
+		else if (init.flags == 3)
 			*out_err = fastrpc_init_attach(fl, SENSORS_PD);
 		else
 			*out_err = fastrpc_init_attach(fl, ROOT_PD);
