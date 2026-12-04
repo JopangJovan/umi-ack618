@@ -325,7 +325,7 @@ def main():
             if any(s.startswith(p) for p in (
                 "qcom,msm-bus,", "qcom,tbu", "qcom,src-id", "qcom,dst-id",
                 "qcom,bus-", "qcom,cam-cx-ipeak", "qcom,cam-ahb-bus",
-            )):
+            )) or "cam_res_mgr_default" in s:
                 continue
 
             # Convert \0 string lists to "a", "b"

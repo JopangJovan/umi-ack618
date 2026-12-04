@@ -725,10 +725,28 @@ def adapt_camx(camx_dir: str):
                 if fn == "cam_smmu_api.c":
                     s2 = fix_iommu_map_calls(s2)
                 if fn == "cam_soc_util.c":
+                    s2 = "#include <linux/pm_runtime.h>\n" + s2
                     s2 = re.sub(
                         r"platform_get_resource_byname\s*\(\s*soc_info->pdev\s*,\s*IORESOURCE_IRQ\s*,\s*soc_info->irq_name\s*\)",
                         "cam_platform_get_irq_res_byname(soc_info->pdev, soc_info->irq_name)",
                         s2,
+                    )
+                    s2 = s2.replace(
+                        "\tif (soc_info->clk_control_enable)\n\t\tcam_soc_util_create_clk_lvl_debugfs(soc_info);\n\n\treturn rc;",
+                        "\tif (soc_info->clk_control_enable)\n\t\tcam_soc_util_create_clk_lvl_debugfs(soc_info);\n\n\tif (soc_info->dev && soc_info->dev->pm_domain && !pm_runtime_enabled(soc_info->dev))\n\t\tpm_runtime_enable(soc_info->dev);\n\n\treturn rc;",
+                    )
+                    s2 = s2.replace(
+                        "\trc = cam_soc_util_regulator_enable_default(soc_info);",
+                        "\tif (soc_info->dev && soc_info->dev->pm_domain && pm_runtime_enabled(soc_info->dev))\n\t\tpm_runtime_resume_and_get(soc_info->dev);\n\n\trc = cam_soc_util_regulator_enable_default(soc_info);",
+                    )
+                    s2 = s2.replace(
+                        "\tcam_soc_util_regulator_disable_default(soc_info);",
+                        "\tcam_soc_util_regulator_disable_default(soc_info);\n\tif (soc_info->dev && soc_info->dev->pm_domain && pm_runtime_enabled(soc_info->dev))\n\t\tpm_runtime_put_sync(soc_info->dev);",
+                    )
+                if fn == "cam_res_mgr.c":
+                    s2 = s2.replace(
+                        "\tstruct cam_gpio_res *gpio_res = NULL;\n\n\tmutex_lock(&cam_res->gpio_res_lock);",
+                        "\tstruct cam_gpio_res *gpio_res = NULL;\n\n\tif (!cam_res)\n\t\treturn -ENODEV;\n\tmutex_lock(&cam_res->gpio_res_lock);",
                     )
                 if fn == "cam_cpas_soc.c":
                     s2 = s2.replace(
