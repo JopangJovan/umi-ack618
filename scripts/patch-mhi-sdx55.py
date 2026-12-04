@@ -55,6 +55,9 @@ pci_p.write_text(s)
 wwan_p = src_root / "drivers/net/wwan/mhi_wwan_ctrl.c"
 w = wwan_p.read_text()
 
+if "#include <linux/delay.h>" not in w:
+    w = w.replace("#include <linux/kernel.h>", "#include <linux/delay.h>\n#include <linux/kernel.h>", 1)
+
 old_w = '\t{ .chan = "FIREHOSE", .driver_data = WWAN_PORT_FIREHOSE },'
 new_w = '\t{ .chan = "SAHARA", .driver_data = WWAN_PORT_FIREHOSE },\n\t{ .chan = "FIREHOSE", .driver_data = WWAN_PORT_FIREHOSE },'
 if '"SAHARA"' not in w:
@@ -110,11 +113,17 @@ new_tx = """static int mhi_wwan_ctrl_tx(struct wwan_port *port, struct sk_buff *
 \tfor (cur = frag; cur; cur = cur->next)
 \t\tnfrags++;
 
-\tspin_lock_bh(&mhiwwan->tx_lock);
-\tif (mhi_get_free_desc_count(mhiwwan->mhi_dev, DMA_TO_DEVICE) < nfrags) {
-\t\twwan_port_txoff(port);
-\t\tspin_unlock_bh(&mhiwwan->tx_lock);
-\t\treturn -EAGAIN;
+\t{
+\t\tunsigned long deadline = jiffies + msecs_to_jiffies(5000);
+
+\t\tspin_lock_bh(&mhiwwan->tx_lock);
+\t\twhile (mhi_get_free_desc_count(mhiwwan->mhi_dev, DMA_TO_DEVICE) < nfrags) {
+\t\t\tspin_unlock_bh(&mhiwwan->tx_lock);
+\t\t\tif (time_after(jiffies, deadline))
+\t\t\t\treturn -EAGAIN;
+\t\t\tusleep_range(200, 500);
+\t\t\tspin_lock_bh(&mhiwwan->tx_lock);
+\t\t}
 \t}
 
 \t/* Detach frag_list into standalone skbs and chain via MHI_CHAIN -> MHI_EOT */
