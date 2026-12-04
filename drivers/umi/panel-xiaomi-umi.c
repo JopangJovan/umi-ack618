@@ -68,6 +68,10 @@ struct umi_panel_cfg {
 	int on_seq_len;
 	const u8 *off_seq;
 	int off_seq_len;
+	const u8 *hbm_fod_on_seq;
+	int hbm_fod_on_seq_len;
+	const u8 *hbm_fod_off_seq;
+	int hbm_fod_off_seq_len;
 	/*
 	 * ★ reset-sequence 是**大端 32 位单元**：<电平 延时ms 电平 延时ms ...>
 	 *   必须按 u32 读（be32_to_cpup），不能按字节读 —— 按字节读出来的全是 0。
@@ -104,6 +108,7 @@ struct mipi_dsi_device *dsi;
 	struct regulator_bulk_data *supplies;
 	int num_supplies;
 	struct backlight_device *bl;
+	bool fod_hbm_enabled;
 	struct umi_panel_cfg cfg;
 };
 
@@ -663,6 +668,49 @@ static ssize_t umi_panel_dsi_store(struct device *dev,
 }
 static DEVICE_ATTR(dsi, 0200, NULL, umi_panel_dsi_store);
 
+static ssize_t fod_hbm_show(struct device *dev, struct device_attribute *attr,
+			    char *buf)
+{
+	struct umi_panel *ctx = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", ctx->fod_hbm_enabled ? 1 : 0);
+}
+
+static ssize_t fod_hbm_store(struct device *dev, struct device_attribute *attr,
+			     const char *buf, size_t count)
+{
+	struct umi_panel *ctx = dev_get_drvdata(dev);
+	unsigned int val;
+	int ret;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+
+	if (val) {
+		if (!ctx->cfg.hbm_fod_on_seq || ctx->cfg.hbm_fod_on_seq_len <= 0)
+			return -EOPNOTSUPP;
+		ret = umi_panel_send_seq(ctx, "hbm-fod-on",
+					 ctx->cfg.hbm_fod_on_seq,
+					 ctx->cfg.hbm_fod_on_seq_len);
+		if (ret)
+			return ret;
+		ctx->fod_hbm_enabled = true;
+	} else {
+		if (!ctx->cfg.hbm_fod_off_seq || ctx->cfg.hbm_fod_off_seq_len <= 0)
+			return -EOPNOTSUPP;
+		ret = umi_panel_send_seq(ctx, "hbm-fod-off",
+					 ctx->cfg.hbm_fod_off_seq,
+					 ctx->cfg.hbm_fod_off_seq_len);
+		if (ret)
+			return ret;
+		ctx->fod_hbm_enabled = false;
+		if (ctx->bl)
+			backlight_update_status(ctx->bl);
+	}
+	return count;
+}
+static DEVICE_ATTR(fod_hbm, 0664, fod_hbm_show, fod_hbm_store);
+
 /* ------------------------------------------------------------------ DT */
 
 static int umi_panel_parse_dt(struct umi_panel *ctx)
@@ -711,6 +759,8 @@ static int umi_panel_parse_dt(struct umi_panel *ctx)
 
 	c->on_seq = of_get_property(np, "xiaomi,on-seq", &c->on_seq_len);
 	c->off_seq = of_get_property(np, "xiaomi,off-seq", &c->off_seq_len);
+	c->hbm_fod_on_seq = of_get_property(np, "xiaomi,hbm-fod-on-seq", &c->hbm_fod_on_seq_len);
+	c->hbm_fod_off_seq = of_get_property(np, "xiaomi,hbm-fod-off-seq", &c->hbm_fod_off_seq_len);
 
 	/*
 	 * ★ 必须按 u32 读！DT 里是大端 32 位单元，按字节读全是 0
@@ -938,6 +988,7 @@ static int umi_panel_probe(struct mipi_dsi_device *dsi)
 	device_create_file(&dsi->dev, &dev_attr_kick);
 	device_create_file(&dsi->dev, &dev_attr_repower);
 	device_create_file(&dsi->dev, &dev_attr_dsi);
+	device_create_file(&dsi->dev, &dev_attr_fod_hbm);
 
 	return 0;
 }

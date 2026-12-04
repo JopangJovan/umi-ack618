@@ -3,9 +3,11 @@
 
 1. Map PCI 17cb:0306 (subsys 17cb:010c) to mhi_qcom_sdx55_info (with
    fw="qcom/sdx55m/sbl1.mbn") instead of mhi_foxconn_sdx55_info (which has no fw).
-2. Add MHI SBL SAHARA channels (2/3) to modem_qcom_v1_mhi_channels[] and bind
-   "SAHARA" in mhi_wwan_ctrl_match_table[] as WWAN_PORT_FIREHOSE so userspace
+2. Add MHI SBL SAHARA channels (2/3, 128 descriptors) to modem_qcom_v1_mhi_channels[]
+   and bind "SAHARA" in mhi_wwan_ctrl_match_table[] as WWAN_PORT_FIREHOSE so userspace
    Qualcomm kickstart (/vendor/bin/ks) can stream qdsp6sw.mbn/apps.mbn/etc.
+3. Support >32KB Sahara writes in mhi_wwan_ctrl.c by passing frag_len=MHI_WWAN_MAX_MTU
+   to wwan_create_port() and chaining frag_list skbs with MHI_CHAIN + MHI_EOT.
 """
 import sys
 from pathlib import Path
@@ -29,15 +31,22 @@ else:
 
 old_ch = """static const struct mhi_channel_config modem_qcom_v1_mhi_channels[] = {
 \tMHI_CHANNEL_CONFIG_UL(4, "DIAG", 16, 1),"""
-new_ch = """static const struct mhi_channel_config modem_qcom_v1_mhi_channels[] = {
+old_ch_32 = """static const struct mhi_channel_config modem_qcom_v1_mhi_channels[] = {
 \tMHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA", 32, 0),
 \tMHI_CHANNEL_CONFIG_DL_SBL(3, "SAHARA", 32, 0),
 \tMHI_CHANNEL_CONFIG_UL(4, "DIAG", 16, 1),"""
+new_ch = """static const struct mhi_channel_config modem_qcom_v1_mhi_channels[] = {
+\tMHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA", 128, 0),
+\tMHI_CHANNEL_CONFIG_DL_SBL(3, "SAHARA", 128, 0),
+\tMHI_CHANNEL_CONFIG_UL(4, "DIAG", 16, 1),"""
 if old_ch in s:
     s = s.replace(old_ch, new_ch, 1)
-    print("Added SAHARA channels (2/3) to modem_qcom_v1_mhi_channels")
-elif 'MHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA"' in s:
-    print("SAHARA channels already present in modem_qcom_v1_mhi_channels")
+    print("Added SAHARA channels (2/3, 128 desc) to modem_qcom_v1_mhi_channels")
+elif old_ch_32 in s:
+    s = s.replace(old_ch_32, new_ch, 1)
+    print("Upgraded SAHARA channels (2/3) to 128 desc in modem_qcom_v1_mhi_channels")
+elif 'MHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA", 128, 0)' in s:
+    print("SAHARA channels (128 desc) already present in modem_qcom_v1_mhi_channels")
 else:
     raise SystemExit("Could not find modem_qcom_v1_mhi_channels in pci_generic.c")
 
@@ -45,13 +54,115 @@ pci_p.write_text(s)
 
 wwan_p = src_root / "drivers/net/wwan/mhi_wwan_ctrl.c"
 w = wwan_p.read_text()
+
 old_w = '\t{ .chan = "FIREHOSE", .driver_data = WWAN_PORT_FIREHOSE },'
 new_w = '\t{ .chan = "SAHARA", .driver_data = WWAN_PORT_FIREHOSE },\n\t{ .chan = "FIREHOSE", .driver_data = WWAN_PORT_FIREHOSE },'
 if '"SAHARA"' not in w:
     if old_w not in w:
         raise SystemExit("Could not find FIREHOSE in mhi_wwan_ctrl.c")
     w = w.replace(old_w, new_w, 1)
-    wwan_p.write_text(w)
     print("Added SAHARA channel to mhi_wwan_ctrl.c")
 else:
     print("SAHARA already present in mhi_wwan_ctrl.c")
+
+old_tx = """static int mhi_wwan_ctrl_tx(struct wwan_port *port, struct sk_buff *skb)
+{
+\tstruct mhi_wwan_dev *mhiwwan = wwan_port_get_drvdata(port);
+\tint ret;
+
+\tif (skb->len > mhiwwan->mtu)
+\t\treturn -EMSGSIZE;
+
+\tif (!test_bit(MHI_WWAN_UL_CAP, &mhiwwan->flags))
+\t\treturn -EOPNOTSUPP;
+
+\t/* Queue the packet for MHI transfer and check fullness of the queue */
+\tspin_lock_bh(&mhiwwan->tx_lock);
+\tret = mhi_queue_skb(mhiwwan->mhi_dev, DMA_TO_DEVICE, skb, skb->len, MHI_EOT);
+\tif (mhi_queue_is_full(mhiwwan->mhi_dev, DMA_TO_DEVICE))
+\t\twwan_port_txoff(port);
+\tspin_unlock_bh(&mhiwwan->tx_lock);
+
+\treturn ret;
+}"""
+
+new_tx = """static int mhi_wwan_ctrl_tx(struct wwan_port *port, struct sk_buff *skb)
+{
+\tstruct mhi_wwan_dev *mhiwwan = wwan_port_get_drvdata(port);
+\tstruct sk_buff *frag, *cur, *next;
+\tint nfrags = 1, ret = 0;
+
+\tif (!test_bit(MHI_WWAN_UL_CAP, &mhiwwan->flags))
+\t\treturn -EOPNOTSUPP;
+
+\tfrag = skb_shinfo(skb)->frag_list;
+\tif (!frag) {
+\t\tif (skb->len > mhiwwan->mtu)
+\t\t\treturn -EMSGSIZE;
+\t\tspin_lock_bh(&mhiwwan->tx_lock);
+\t\tret = mhi_queue_skb(mhiwwan->mhi_dev, DMA_TO_DEVICE, skb, skb->len, MHI_EOT);
+\t\tif (mhi_queue_is_full(mhiwwan->mhi_dev, DMA_TO_DEVICE))
+\t\t\twwan_port_txoff(port);
+\t\tspin_unlock_bh(&mhiwwan->tx_lock);
+\t\treturn ret;
+\t}
+
+\tfor (cur = frag; cur; cur = cur->next)
+\t\tnfrags++;
+
+\tspin_lock_bh(&mhiwwan->tx_lock);
+\tif (mhi_get_free_desc_count(mhiwwan->mhi_dev, DMA_TO_DEVICE) < nfrags) {
+\t\twwan_port_txoff(port);
+\t\tspin_unlock_bh(&mhiwwan->tx_lock);
+\t\treturn -EAGAIN;
+\t}
+
+\t/* Detach frag_list into standalone skbs and chain via MHI_CHAIN -> MHI_EOT */
+\tskb->len = skb_headlen(skb);
+\tskb->data_len = 0;
+\tskb_shinfo(skb)->frag_list = NULL;
+\tskb->next = frag;
+
+\tfor (cur = skb; cur; cur = next) {
+\t\tnext = cur->next;
+\t\tcur->next = NULL;
+\t\tret = mhi_queue_skb(mhiwwan->mhi_dev, DMA_TO_DEVICE, cur, cur->len,
+\t\t\t\t    next ? MHI_CHAIN : MHI_EOT);
+\t\tif (ret) {
+\t\t\twhile (cur) {
+\t\t\t\tnext = cur->next;
+\t\t\t\tconsume_skb(cur);
+\t\t\t\tcur = next;
+\t\t\t}
+\t\t\tbreak;
+\t\t}
+\t}
+
+\tif (mhi_queue_is_full(mhiwwan->mhi_dev, DMA_TO_DEVICE))
+\t\twwan_port_txoff(port);
+\tspin_unlock_bh(&mhiwwan->tx_lock);
+
+\treturn ret;
+}"""
+
+if "MHI_CHAIN : MHI_EOT" not in w:
+    if old_tx not in w:
+        raise SystemExit("Could not find mhi_wwan_ctrl_tx in mhi_wwan_ctrl.c")
+    w = w.replace(old_tx, new_tx, 1)
+    print("Patched mhi_wwan_ctrl_tx with MHI_CHAIN multi-TRB support")
+
+old_create = """\tport = wwan_create_port(&cntrl->mhi_dev->dev, id->driver_data,
+\t\t\t\t&wwan_pops, NULL, mhiwwan);"""
+new_create = """\t{
+\t\tstruct wwan_port_caps caps = { .frag_len = MHI_WWAN_MAX_MTU };
+
+\t\tport = wwan_create_port(&cntrl->mhi_dev->dev, id->driver_data,
+\t\t\t\t\t&wwan_pops, &caps, mhiwwan);
+\t}"""
+if ".frag_len = MHI_WWAN_MAX_MTU" not in w:
+    if old_create not in w:
+        raise SystemExit("Could not find wwan_create_port in mhi_wwan_ctrl.c")
+    w = w.replace(old_create, new_create, 1)
+    print("Patched wwan_create_port with frag_len = MHI_WWAN_MAX_MTU")
+
+wwan_p.write_text(w)

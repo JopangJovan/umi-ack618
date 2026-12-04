@@ -275,19 +275,34 @@
 	};
 };
 
-/* --- Display: keep mdss disabled by default for live simpledrm + separate_gpu_kms --- */
+/* --- Native 90Hz OLED Display (DPU + DSI0 + DSC + Hardware Backlight + FOD HBM) --- */
+&tlmm {
+	mdss_te_default: mdss-te-default-state {
+		pins = "gpio66";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+};
+
 &mdss {
-	status = "disabled";
+	status = "okay";
+	resets = <&dispcc DISP_CC_MDSS_CORE_BCR>;
+};
+
+&mdss_mdp {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mdss_te_default>;
 };
 
 &mdss_dsi0 {
 	vdda-supply = <&vreg_l9a_1p2>;
-	status = "disabled";
+	status = "okay";
 };
 
 &mdss_dsi0_phy {
 	vdds-supply = <&vreg_l5a_0p88>;
-	status = "disabled";
+	status = "okay";
 };
 
 #include "xiaomi-umi-panels.dtsi"
@@ -340,8 +355,15 @@
 	};
 };
 
+&intc {
+	msi-controller;
+	mbi-alias = <0x0 0x17a10000>;
+	mbi-ranges = <864 32>;
+};
+
 &pcie2 {
 	status = "okay";
+	msi-parent = <&intc>;
 };
 
 &pcie2_phy {
