@@ -203,9 +203,8 @@ if [ -f "$MODDIR/files/vulkan.freedreno.so" ]; then
   mount --bind /data/vendor/display/hwc3/vulkan.freedreno.so /vendor/lib64/hw/vulkan.adreno.so 2>>"$LOG"
 fi
 
-# Silence crash-looping vendor HALs that depend on not-yet-ported drivers (sscrpcd, tftp_server & fingerprint HAL now ENABLED!)
-for bin in /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64 \
-           /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
+# Silence crash-looping vendor HALs that depend on not-yet-ported drivers (sscrpcd, tftp_server, fingerprint & camera HAL now ENABLED!)
+for bin in /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
            /vendor/bin/feature_enabler_client \
            /vendor/bin/hw/vendor.display.color@1.0-service \
            /vendor/bin/adsprpcd /vendor/bin/cdsprpcd /vendor/bin/qrtr-ns \

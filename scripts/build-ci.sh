@@ -65,6 +65,23 @@ grep -q "goodix-fp.o" "$SRC/drivers/misc/Makefile" || \
   echo 'obj-y += goodix-fp.o' >> "$SRC/drivers/misc/Makefile"
 grep -q "fts521/" "$SRC/drivers/input/touchscreen/Makefile" || \
   echo 'obj-$(CONFIG_INPUT_TOUCHSCREEN) += fts521/' >> "$SRC/drivers/input/touchscreen/Makefile"
+
+echo "=== Installing Qualcomm CamX (Spectra 480 techpack/camera-dxo) for SM8250 umi ==="
+CAM_CACHE="${CAM_CACHE:-$HOME/.cache/cmi-r-oss-cam}"
+if [ ! -d "$CAM_CACHE/techpack/camera-dxo" ]; then
+  rm -rf "$CAM_CACHE"
+  git clone --depth 1 --filter=blob:none --sparse -b cmi-r-oss \
+    https://github.com/MiCode/Xiaomi_Kernel_OpenSource.git "$CAM_CACHE"
+  git -C "$CAM_CACHE" sparse-checkout set techpack/camera-dxo include/uapi/media
+fi
+rm -rf "$SRC/drivers/media/platform/qcom/camx"
+cp -a "$CAM_CACHE/techpack/camera-dxo" "$SRC/drivers/media/platform/qcom/camx"
+mkdir -p "$SRC/drivers/media/platform/qcom/camx/compat_include/dt-bindings/msm"
+git -C "$CAM_CACHE" show HEAD:include/dt-bindings/msm/msm-camera.h \
+  > "$SRC/drivers/media/platform/qcom/camx/compat_include/dt-bindings/msm/msm-camera.h"
+python3 "$REPO_ROOT/scripts/adapt-camx-618.py" "$SRC/drivers/media/platform/qcom/camx"
+grep -q "camx/" "$SRC/drivers/media/platform/qcom/Makefile" || \
+  echo 'obj-y += camx/' >> "$SRC/drivers/media/platform/qcom/Makefile"
 python3 - "$SRC/drivers/clk/qcom/dispcc-sm8250.c" << 'PYEOF'
 import sys
 from pathlib import Path
@@ -88,6 +105,7 @@ sed 's|#include "sm8250.dtsi"|#include "sm8250-android-soc.dtsi"|' \
 cp "$REPO_ROOT/dts/umi-dtbo-stubs.dtsi" "$DTS_DIR/"
 cp "$REPO_ROOT/dts/xiaomi-umi-panels.dtsi" "$DTS_DIR/"
 cp "$REPO_ROOT/dts/sm8250-xiaomi-umi-touch.dtsi" "$DTS_DIR/"
+cp "$REPO_ROOT/dts/sm8250-xiaomi-umi-camera.dtsi" "$DTS_DIR/"
 cp "$REPO_ROOT/dts/sm8250-xiaomi-umi-ack618.dts" "$DTS_DIR/"
 
 if ! grep -q "sm8250-xiaomi-umi-ack618.dtb" "$DTS_DIR/Makefile"; then
