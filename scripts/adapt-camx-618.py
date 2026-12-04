@@ -378,20 +378,24 @@ static inline struct msm_bus_scale_pdata *msm_bus_pdata_from_node(struct platfor
 	struct msm_bus_scale_pdata *pdata;
 	struct msm_bus_paths *paths;
 	struct msm_bus_vectors *vecs;
+	bool dyn;
+	int n_uc, i;
 
 	if (!pdev)
 		return NULL;
+	dyn = of_node && of_property_read_bool(of_node, "qcom,msm-bus-vector-dyn-vote");
+	n_uc = dyn ? 2 : 8;
 	pdata = devm_kzalloc(&pdev->dev, sizeof(*pdata), GFP_KERNEL);
-	paths = devm_kcalloc(&pdev->dev, 2, sizeof(*paths), GFP_KERNEL);
-	vecs = devm_kcalloc(&pdev->dev, 2, sizeof(*vecs), GFP_KERNEL);
+	paths = devm_kcalloc(&pdev->dev, n_uc, sizeof(*paths), GFP_KERNEL);
+	vecs = devm_kcalloc(&pdev->dev, n_uc, sizeof(*vecs), GFP_KERNEL);
 	if (!pdata || !paths || !vecs)
 		return NULL;
-	paths[0].num_paths = 1;
-	paths[0].vectors = &vecs[0];
-	paths[1].num_paths = 1;
-	paths[1].vectors = &vecs[1];
+	for (i = 0; i < n_uc; i++) {
+		paths[i].num_paths = 1;
+		paths[i].vectors = &vecs[i];
+	}
 	pdata->usecase = paths;
-	pdata->num_usecases = 2;
+	pdata->num_usecases = n_uc;
 	pdata->name = (of_node && of_node->name) ? of_node->name : "cam_bus";
 	return pdata;
 }
@@ -735,6 +739,11 @@ def adapt_camx(camx_dir: str):
                     s2 = s2.replace(
                         '\t\tCAM_ERR(CAM_CCI, "CPAS registration failed");\n\t\tgoto cci_no_resource;',
                         '\t\tCAM_ERR(CAM_CCI, "CPAS registration failed");\n\t\tcam_unregister_subdev(&(new_cci_dev->v4l2_dev_str));\n\t\tgoto cci_no_resource;',
+                    )
+                if fn == "cam_csiphy_dev.c":
+                    s2 = s2.replace(
+                        '\t\tCAM_ERR(CAM_CSIPHY, "CPAS registration failed rc: %d", rc);\n\t\tgoto csiphy_no_resource;',
+                        '\t\tCAM_ERR(CAM_CSIPHY, "CPAS registration failed rc: %d", rc);\n\t\tcam_unregister_subdev(&(new_csiphy_dev->v4l2_dev_str));\n\t\tgoto csiphy_no_resource;',
                     )
                 # Linux 6.18 modpost rejects EXPORT_SYMBOL on static (local) symbols
                 s2 = re.sub(
