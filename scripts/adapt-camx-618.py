@@ -375,7 +375,25 @@ static inline struct msm_bus_scale_pdata *msm_bus_cl_get_pdata(struct platform_d
 static inline struct msm_bus_scale_pdata *msm_bus_pdata_from_node(struct platform_device *pdev,
 								  struct device_node *of_node)
 {
-	return NULL;
+	struct msm_bus_scale_pdata *pdata;
+	struct msm_bus_paths *paths;
+	struct msm_bus_vectors *vecs;
+
+	if (!pdev)
+		return NULL;
+	pdata = devm_kzalloc(&pdev->dev, sizeof(*pdata), GFP_KERNEL);
+	paths = devm_kcalloc(&pdev->dev, 2, sizeof(*paths), GFP_KERNEL);
+	vecs = devm_kcalloc(&pdev->dev, 2, sizeof(*vecs), GFP_KERNEL);
+	if (!pdata || !paths || !vecs)
+		return NULL;
+	paths[0].num_paths = 1;
+	paths[0].vectors = &vecs[0];
+	paths[1].num_paths = 1;
+	paths[1].vectors = &vecs[1];
+	pdata->usecase = paths;
+	pdata->num_usecases = 2;
+	pdata->name = (of_node && of_node->name) ? of_node->name : "cam_bus";
+	return pdata;
 }
 static inline uint32_t msm_bus_scale_register_client(struct msm_bus_scale_pdata *pdata)
 {
@@ -712,6 +730,11 @@ def adapt_camx(camx_dir: str):
                     s2 = s2.replace(
                         "int cam_cpas_node_tree_cleanup(struct cam_cpas *cpas_core,\n\tstruct cam_cpas_private_soc *soc_private)\n{",
                         "int cam_cpas_node_tree_cleanup(struct cam_cpas *cpas_core,\n\tstruct cam_cpas_private_soc *soc_private)\n{\n\tif (!cpas_core || !soc_private)\n\t\treturn 0;",
+                    )
+                if fn == "cam_cci_dev.c":
+                    s2 = s2.replace(
+                        '\t\tCAM_ERR(CAM_CCI, "CPAS registration failed");\n\t\tgoto cci_no_resource;',
+                        '\t\tCAM_ERR(CAM_CCI, "CPAS registration failed");\n\t\tcam_unregister_subdev(&(new_cci_dev->v4l2_dev_str));\n\t\tgoto cci_no_resource;',
                     )
                 # Linux 6.18 modpost rejects EXPORT_SYMBOL on static (local) symbols
                 s2 = re.sub(
