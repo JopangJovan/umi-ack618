@@ -71,6 +71,11 @@ done
 if [ -f /data/vendor/firmware/update/ath11k/QCA6390/hw2.0/amss.bin ] && [ ! -e /sys/class/net/wlan0 ]; then
   echo 0000:01:00.0 > /sys/bus/pci/drivers/ath11k_pci/bind 2>/dev/null || true
 fi
+if [ -f /data/vendor/firmware/update/qcom/sdx55m/sbl1.mbn ] && [ -e /sys/bus/pci/devices/0002:01:00.0 ]; then
+  echo 0002:01:00.0 > /sys/bus/pci/drivers/mhi-pci-generic/unbind 2>/dev/null || true
+  sleep 1
+  echo 0002:01:00.0 > /sys/bus/pci/drivers/mhi-pci-generic/bind 2>/dev/null || true
+fi
 
 MODDIR=/data/adb/modules/umi_ack618_gfx
 mkdir -p /data/vendor/display/hwc3
