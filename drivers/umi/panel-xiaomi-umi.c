@@ -1010,6 +1010,7 @@ static int umi_panel_probe(struct mipi_dsi_device *dsi)
 
 	memset(&props, 0, sizeof(props));
 	props.type = BACKLIGHT_RAW;
+	props.scale = BACKLIGHT_SCALE_NON_LINEAR;
 	props.max_brightness = ctx->cfg.bl_max ?: 0x7ff;
 	props.brightness = props.max_brightness / 2;
 	ctx->bl = devm_backlight_device_register(&dsi->dev, "panel0-backlight",

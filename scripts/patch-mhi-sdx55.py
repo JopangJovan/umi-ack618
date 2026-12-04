@@ -38,17 +38,38 @@ old_ch_32 = """static const struct mhi_channel_config modem_qcom_v1_mhi_channels
 new_ch = """static const struct mhi_channel_config modem_qcom_v1_mhi_channels[] = {
 \tMHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA", 128, 0),
 \tMHI_CHANNEL_CONFIG_DL_SBL(3, "SAHARA", 128, 0),
-\tMHI_CHANNEL_CONFIG_UL(4, "DIAG", 16, 1),"""
-if old_ch in s:
-    s = s.replace(old_ch, new_ch, 1)
-    print("Added SAHARA channels (2/3, 128 desc) to modem_qcom_v1_mhi_channels")
-elif old_ch_32 in s:
-    s = s.replace(old_ch_32, new_ch, 1)
-    print("Upgraded SAHARA channels (2/3) to 128 desc in modem_qcom_v1_mhi_channels")
-elif 'MHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA", 128, 0)' in s:
-    print("SAHARA channels (128 desc) already present in modem_qcom_v1_mhi_channels")
+\tMHI_CHANNEL_CONFIG_UL(4, "DIAG", 16, 1),
+\tMHI_CHANNEL_CONFIG_DL(5, "DIAG", 16, 1),
+\tMHI_CHANNEL_CONFIG_UL(10, "EFS", 32, 0),
+\tMHI_CHANNEL_CONFIG_DL(11, "EFS", 32, 0),"""
+old_ch_full = """static const struct mhi_channel_config modem_qcom_v1_mhi_channels[] = {
+\tMHI_CHANNEL_CONFIG_UL(4, "DIAG", 16, 1),
+\tMHI_CHANNEL_CONFIG_DL(5, "DIAG", 16, 1),"""
+if old_ch_full in s:
+    s = s.replace(old_ch_full, new_ch, 1)
+    print("Added SAHARA (2/3, 128 desc) + EFS (10/11) to modem_qcom_v1_mhi_channels")
+elif 'MHI_CHANNEL_CONFIG_UL(10, "EFS"' in s:
+    print("SAHARA + EFS channels already present in modem_qcom_v1_mhi_channels")
 else:
     raise SystemExit("Could not find modem_qcom_v1_mhi_channels in pci_generic.c")
+
+old_ipcr = """\tMHI_CHANNEL_CONFIG_UL(20, "IPCR", 8, 0),
+\tMHI_CHANNEL_CONFIG_DL(21, "IPCR", 8, 0),"""
+new_ipcr = """\tMHI_CHANNEL_CONFIG_UL(20, "IPCR", 64, 0),
+\tMHI_CHANNEL_CONFIG_DL(21, "IPCR", 64, 0),"""
+if old_ipcr in s:
+    s = s.replace(old_ipcr, new_ipcr, 1)
+    print("Bumped IPCR (20/21) ring size 8 -> 64 in modem_qcom_v1_mhi_channels")
+
+old_pm = """\tcase MHI_CB_EE_MISSION_MODE:
+\t\tpm_runtime_allow(&pdev->dev);
+\t\tbreak;"""
+new_pm = """\tcase MHI_CB_EE_MISSION_MODE:
+\t\t/* Keep SDX55M awake in M0; M3 runtime autosuspend resets the modem */
+\t\tbreak;"""
+if old_pm in s:
+    s = s.replace(old_pm, new_pm, 1)
+    print("Disabled M3 runtime autosuspend on MHI_CB_EE_MISSION_MODE")
 
 pci_p.write_text(s)
 
@@ -59,7 +80,7 @@ if "#include <linux/delay.h>" not in w:
     w = w.replace("#include <linux/kernel.h>", "#include <linux/delay.h>\n#include <linux/kernel.h>", 1)
 
 old_w = '\t{ .chan = "FIREHOSE", .driver_data = WWAN_PORT_FIREHOSE },'
-new_w = '\t{ .chan = "SAHARA", .driver_data = WWAN_PORT_FIREHOSE },\n\t{ .chan = "FIREHOSE", .driver_data = WWAN_PORT_FIREHOSE },'
+new_w = '\t{ .chan = "SAHARA", .driver_data = WWAN_PORT_FIREHOSE },\n\t{ .chan = "EFS", .driver_data = WWAN_PORT_FIREHOSE },\n\t{ .chan = "FIREHOSE", .driver_data = WWAN_PORT_FIREHOSE },'
 if '"SAHARA"' not in w:
     if old_w not in w:
         raise SystemExit("Could not find FIREHOSE in mhi_wwan_ctrl.c")

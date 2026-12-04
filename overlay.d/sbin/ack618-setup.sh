@@ -75,41 +75,43 @@ if [ -f /data/vendor/firmware/update/qcom/sdx55m/sbl1.mbn ] && [ -e /sys/bus/pci
   echo 0002:01:00.0 > /sys/bus/pci/drivers/mhi-pci-generic/unbind 2>/dev/null || true
   sleep 1
   echo 0002:01:00.0 > /sys/bus/pci/drivers/mhi-pci-generic/bind 2>/dev/null || true
-  (
-    i=0
-    while [ "$i" -lt 30 ] && [ ! -c /dev/wwan0firehose0 ]; do
-      sleep 0.5
-      i=$((i + 1))
-    done
-    if [ -c /dev/wwan0firehose0 ]; then
-      while ! pidof logd >/dev/null 2>&1; do sleep 0.5; done
-      ln -sf /dev/wwan0firehose0 /dev/mhi_pipe_2
-      mkdir -p /data/vendor/tombstones/rfs/mdm
-      /vendor/bin/ks \
-        -p /dev/mhi_pipe_2 \
-        -b /vendor/firmware_mnt/image/sdx55m/ \
-        -u /dev/block/bootdevice/by-name/ \
-        -w /data/vendor/tombstones/rfs/mdm/ \
-        -s 6:/vendor/firmware_mnt/image/sdx55m/apps.mbn \
-        -s 8:/vendor/firmware_mnt/image/sdx55m/qdsp6sw.mbn \
-        -s 16:/dev/block/bootdevice/by-name/mdm1m9kefs1 \
-        -s 17:/dev/block/bootdevice/by-name/mdm1m9kefs2 \
-        -s 20:/dev/block/bootdevice/by-name/mdm1m9kefs3 \
-        -s 21:/vendor/firmware_mnt/image/sdx55m/sbl1.mbn \
-        -s 23:/vendor/firmware_mnt/image/sdx55m/aop.mbn \
-        -s 25:/vendor/firmware_mnt/image/sdx55m/tz.mbn \
-        -s 29:/vendor/firmware_mnt/image/sdx55m/acdb.mbn \
-        -s 33:/vendor/firmware_mnt/image/sdx55m/hyp.mbn \
-        -s 34:/dev/block/bootdevice/by-name/mdmddr \
-        -s 36:/vendor/firmware_mnt/image/sdx55m/multi_image_qti.mbn \
-        -s 37:/vendor/firmware_mnt/image/sdx55m/multi_image.mbn \
-        -s 38:/vendor/firmware_mnt/image/sdx55m/xbl_cfg.elf \
-        -s 40:/vendor/firmware_mnt/image/sdx55m/apdp.mbn \
-        -s 41:/vendor/firmware_mnt/image/sdx55m/devcfg.mbn \
-        -s 42:/vendor/firmware_mnt/image/sdx55m/sec.elf >> "$LOG" 2>&1
-      echo "SDX55M ks exit=$?" >> "$LOG"
-    fi
-  ) &
+  i=0
+  while [ "$i" -lt 20 ] && [ ! -c /dev/wwan0firehose0 ]; do
+    sleep 0.5
+    i=$((i + 1))
+  done
+  if [ -c /dev/wwan0firehose0 ]; then
+    ln -sf /dev/wwan0firehose0 /dev/mhi_pipe_2
+    mkdir -p /data/vendor/tombstones/rfs/mdm
+    timeout 20 /vendor/bin/ks \
+      -p /dev/mhi_pipe_2 \
+      -b /vendor/firmware_mnt/image/sdx55m/ \
+      -u /dev/block/bootdevice/by-name/ \
+      -w /data/vendor/tombstones/rfs/mdm/ \
+      -s 6:/vendor/firmware_mnt/image/sdx55m/apps.mbn \
+      -s 8:/vendor/firmware_mnt/image/sdx55m/qdsp6sw.mbn \
+      -s 16:/dev/block/bootdevice/by-name/mdm1m9kefs1 \
+      -s 17:/dev/block/bootdevice/by-name/mdm1m9kefs2 \
+      -s 20:/dev/block/bootdevice/by-name/mdm1m9kefs3 \
+      -s 21:/vendor/firmware_mnt/image/sdx55m/sbl1.mbn \
+      -s 23:/vendor/firmware_mnt/image/sdx55m/aop.mbn \
+      -s 25:/vendor/firmware_mnt/image/sdx55m/tz.mbn \
+      -s 29:/vendor/firmware_mnt/image/sdx55m/acdb.mbn \
+      -s 33:/vendor/firmware_mnt/image/sdx55m/hyp.mbn \
+      -s 34:/dev/block/bootdevice/by-name/mdmddr \
+      -s 36:/vendor/firmware_mnt/image/sdx55m/multi_image_qti.mbn \
+      -s 37:/vendor/firmware_mnt/image/sdx55m/multi_image.mbn \
+      -s 38:/vendor/firmware_mnt/image/sdx55m/xbl_cfg.elf \
+      -s 40:/vendor/firmware_mnt/image/sdx55m/apdp.mbn \
+      -s 41:/vendor/firmware_mnt/image/sdx55m/devcfg.mbn \
+      -s 42:/vendor/firmware_mnt/image/sdx55m/sec.elf >> "$LOG" 2>&1
+    echo "SDX55M ks exit=$?" >> "$LOG"
+    # Prevent mhi-pci-generic M3 runtime autosuspend from resetting SDX55M after MISSION MODE
+    sleep 1
+    echo on > /sys/bus/pci/devices/0002:01:00.0/power/control 2>/dev/null || true
+    echo on > /sys/bus/pci/devices/0002:00:00.0/power/control 2>/dev/null || true
+    [ -c /dev/wwan0firehose0 ] && ln -sf /dev/wwan0firehose0 /dev/mhi_pipe_10
+  fi
 fi
 
 # Point hwc3-drm at native msm_dpu DSI-1 DRM card (e.g. /dev/dri/card2) for 1080x2340@90Hz
