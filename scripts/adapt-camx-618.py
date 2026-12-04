@@ -841,6 +841,7 @@ def adapt_camx(camx_dir: str):
 
 	*vaddr = (uintptr_t)map.vaddr;
 	*len = dmabuf->size;
+	get_dma_buf(dmabuf);
 	return 0;
 }
 
@@ -861,9 +862,9 @@ static int cam_mem_util_unmap_cpu_va(struct dma_buf *dmabuf,
 	if (rc) {
 		CAM_ERR(CAM_MEM, "Failed in end cpu access, dmabuf=%pK",
 			dmabuf);
-		return rc;
 	}
 
+	dma_buf_put(dmabuf);
 	return rc;
 }""",
                         s2,
