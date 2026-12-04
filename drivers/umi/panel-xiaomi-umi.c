@@ -600,7 +600,7 @@ static int umi_panel_bl_update(struct backlight_device *bl)
 	u32 max_bl = ctx->cfg.bl_max ?: 0x7ff;
 	u32 raw, level;
 
-	if (ctx->cfg.no_init)
+	if (ctx->cfg.no_init || ctx->fod_hbm_enabled)
 		return 0;
 
 	raw = backlight_get_brightness(bl);

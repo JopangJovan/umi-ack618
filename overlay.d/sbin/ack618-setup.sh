@@ -7,6 +7,15 @@ echo "=== ack618-setup on $(uname -r) ===" > "$LOG"
 /debug_ramdisk/resetprop ro.bluetooth.a2dp_offload.supported false 2>>"$LOG"
 /debug_ramdisk/resetprop persist.bluetooth.a2dp_offload.disabled true 2>>"$LOG"
 /debug_ramdisk/resetprop ro.boot.fpsensor goodix_fod 2>>"$LOG"
+/debug_ramdisk/resetprop ro.product.vendor.device umi 2>>"$LOG"
+/debug_ramdisk/resetprop ro.product.vendor.name umi 2>>"$LOG"
+/debug_ramdisk/resetprop persist.vendor.radio.hw_mbn_update 0 2>>"$LOG"
+/debug_ramdisk/resetprop persist.vendor.radio.sw_mbn_update 0 2>>"$LOG"
+/debug_ramdisk/resetprop persist.radio.modem_mbn_check 0 2>>"$LOG"
+/debug_ramdisk/resetprop persist.radio.hw_mbn_name /data/vendor/modem_config/mcfg_hw/generic/common/SDX55/FUSION/LA/DSDS/mcfg_hw.mbn 2>>"$LOG"
+if [ -d /data/adb/modules/umi_ril_fix/system/system_ext/priv-app ]; then
+  mount -t overlay overlay -o ro,lowerdir=/data/adb/modules/umi_ril_fix/system/system_ext/priv-app:/system_ext/priv-app /system_ext/priv-app 2>>"$LOG"
+fi
 
 mkdir -p /data/vendor/firmware/update /data/vendor/firmware/update/cirrus
 for pat in adsp slpi cdsp venus; do
@@ -36,29 +45,25 @@ for node in activate duration gain vmax state index ram_vbat_comp activate_mode 
   chown system:system "/sys/bus/i2c/devices/2-005a/$node" 2>/dev/null || true
 done
 
-# Goodix Optical FOD + Xiaomi Touch FOD bridge permissions + libfodui ready=0
+# Goodix Optical FOD + Xiaomi Touch permissions (fodbridge/fod-touchcmd disabled)
 chmod 0666 /dev/goodix_fp /dev/xiaomi-touch 2>/dev/null || true
 chown system:system /dev/goodix_fp /dev/xiaomi-touch 2>/dev/null || true
 echo 0 > /data/local/tmp/fod-display-ready 2>/dev/null || true
 chmod 0666 /data/local/tmp/fod-display-ready 2>/dev/null || true
-cat << 'FODEOF' > /data/local/tmp/fod-hbm.sh
-#!/system/bin/sh
-HBM=/sys/class/drm/card0-DSI-1/fod_ui_ready
-[ ! -e "$HBM" ] && HBM=/sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/fod_hbm
-prev=0
-while true; do
-  r=$(cat /data/local/tmp/fod-display-ready 2>/dev/null)
-  t=$(cat /data/local/tmp/fodbridge-touch 2>/dev/null)
-  want=0
-  [ "$r" = "1" ] && [ "$t" = "1" ] && want=1
-  if [ "$want" != "$prev" ] && [ -w "$HBM" ]; then
-    echo "$want" > "$HBM"
-    prev=$want
-  fi
-  sleep 0.05
-done
-FODEOF
-chmod 0755 /data/local/tmp/fod-hbm.sh
+if [ -f /data/adb/modules/umi_disable_fodbridge/oplus.product.display_features.xml ] && \
+   [ -f /my_product/etc/permissions/oplus.product.display_features.xml ]; then
+  chcon --reference=/my_product/etc/permissions/oplus.product.display_features.xml \
+        /data/adb/modules/umi_disable_fodbridge/oplus.product.display_features.xml 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_disable_fodbridge/oplus.product.display_features.xml \
+               /my_product/etc/permissions/oplus.product.display_features.xml 2>>"$LOG"
+fi
+if [ -f /data/adb/modules/umi_disable_fodbridge/libfodui.so ] && \
+   [ -f /vendor/lib64/hw/libfodui.so ]; then
+  chcon --reference=/vendor/lib64/hw/libfodui.so \
+        /data/adb/modules/umi_disable_fodbridge/libfodui.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_disable_fodbridge/libfodui.so \
+               /vendor/lib64/hw/libfodui.so 2>>"$LOG"
+fi
 
 # Expose QCA6390 UART to Android Bluetooth HAL (/dev/ttyHS0)
 for tty in /dev/ttyHS1 /dev/ttyHS0 /dev/ttyMSM1; do
@@ -206,7 +211,8 @@ for bin in /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64 \
            /vendor/bin/adsprpcd /vendor/bin/cdsprpcd /vendor/bin/qrtr-ns \
            /vendor/bin/hw/vendor.xiaomi.hardware.citsensorservice@1.1-service \
            /vendor/bin/msm_irqbalance /vendor/bin/pm-service /vendor/bin/pm-proxy \
-           /vendor/bin/adpl /vendor/bin/ATFWD-daemon; do
+           /vendor/bin/adpl /vendor/bin/ATFWD-daemon \
+           /vendor/bin/fodbridge /vendor/bin/fod-touchcmd; do
   if [ -f "$bin" ]; then
     base=$(basename "$bin")
     cp /debug_ramdisk/sleep-stub.sh "/data/vendor/display/hwc3/stub_$base"

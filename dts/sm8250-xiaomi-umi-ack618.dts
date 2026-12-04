@@ -816,3 +816,26 @@
 		};
 	};
 };
+
+/*
+ * SDX55M 5G external modem AP<->MDM status handshaking GPIOs (from stock qcom,mdm0):
+ *   GPIO 56 (AP2MDM_STATUS)   MUST be driven HIGH once AP is booted, otherwise SDX55M's
+ *                             sys_m watchdog assumes AP crashed and resets ~22.5s after
+ *                             entering Mission Mode (PCIe AER RxErr -> SDES).
+ *   GPIO 57 (AP2MDM_ERRFATAL) MUST stay driven LOW during normal operation.
+ */
+&tlmm {
+	ap2mdm-status-hog {
+		gpio-hog;
+		gpios = <56 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "ap2mdm-status";
+	};
+
+	ap2mdm-errfatal-hog {
+		gpio-hog;
+		gpios = <57 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "ap2mdm-errfatal";
+	};
+};
