@@ -746,8 +746,40 @@ def adapt_camx(camx_dir: str):
                     )
                 if fn == "cam_res_mgr.c":
                     s2 = s2.replace(
+                        '#include "cam_res_mgr_private.h"\n',
+                        '#include "cam_res_mgr_private.h"\n'
+                        'static atomic_t cam_gpio_refcnt[1024];\n'
+                        'static int cam_safe_gpio_request_one(unsigned int gpio, unsigned long flags, const char *label)\n'
+                        '{\n'
+                        '\tint rc;\n'
+                        '\tif (!gpio_is_valid(gpio) || gpio >= ARRAY_SIZE(cam_gpio_refcnt))\n'
+                        '\t\treturn -EINVAL;\n'
+                        '\tif (atomic_inc_return(&cam_gpio_refcnt[gpio]) > 1)\n'
+                        '\t\treturn 0;\n'
+                        '\trc = gpio_request_one(gpio, flags, label);\n'
+                        '\tif (rc)\n'
+                        '\t\tatomic_dec(&cam_gpio_refcnt[gpio]);\n'
+                        '\treturn rc;\n'
+                        '}\n'
+                        'static void cam_safe_gpio_free(unsigned int gpio)\n'
+                        '{\n'
+                        '\tif (!gpio_is_valid(gpio) || gpio >= ARRAY_SIZE(cam_gpio_refcnt))\n'
+                        '\t\treturn;\n'
+                        '\tif (atomic_dec_if_positive(&cam_gpio_refcnt[gpio]) == 0)\n'
+                        '\t\tgpio_free(gpio);\n'
+                        '}\n',
+                    )
+                    s2 = s2.replace(
                         "\tstruct cam_gpio_res *gpio_res = NULL;\n\n\tmutex_lock(&cam_res->gpio_res_lock);",
                         "\tstruct cam_gpio_res *gpio_res = NULL;\n\n\tif (!cam_res)\n\t\treturn -ENODEV;\n\tmutex_lock(&cam_res->gpio_res_lock);",
+                    )
+                    s2 = s2.replace(
+                        "\t\trc = gpio_request_one(gpio, flags, label);\n\t\tif (rc) {\n\t\t\tCAM_ERR(CAM_RES, \"gpio %d:%s request fails\",\n\t\t\t\tgpio, label);\n\t\t\treturn rc;\n\t\t}",
+                        "\t\trc = cam_safe_gpio_request_one(gpio, flags, label);\n\t\tif (rc) {\n\t\t\tCAM_ERR(CAM_RES, \"gpio %d:%s request fails\",\n\t\t\t\tgpio, label);\n\t\t\tmutex_unlock(&cam_res->gpio_res_lock);\n\t\t\treturn rc;\n\t\t}",
+                    )
+                    s2 = s2.replace(
+                        "\tif (need_free)\n\t\tgpio_free(gpio);",
+                        "\tif (need_free)\n\t\tcam_safe_gpio_free(gpio);",
                     )
                 if fn == "cam_cpas_soc.c":
                     s2 = s2.replace(
