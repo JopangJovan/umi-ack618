@@ -91,6 +91,10 @@ for pair in "adsprpc-smd:sdsprpc-smd" "fastrpc-cdsp:cdsprpc-smd"; do
   fi
 done
 
+if [ -f /vendor/firmware/CAMERA_ICP.elf ]; then
+  mkdir -p /data/vendor/firmware/update
+  ln -sf /vendor/firmware/CAMERA_ICP.elf /data/vendor/firmware/update/CAMERA_ICP.elf
+fi
 if [ -f /data/vendor/firmware/update/ath11k/QCA6390/hw2.0/amss.bin ] && [ ! -e /sys/class/net/wlan0 ]; then
   echo 0000:01:00.0 > /sys/bus/pci/drivers/ath11k_pci/bind 2>/dev/null || true
 fi

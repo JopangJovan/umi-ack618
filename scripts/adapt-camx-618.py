@@ -745,6 +745,62 @@ def adapt_camx(camx_dir: str):
                         '\t\tCAM_ERR(CAM_CSIPHY, "CPAS registration failed rc: %d", rc);\n\t\tgoto csiphy_no_resource;',
                         '\t\tCAM_ERR(CAM_CSIPHY, "CPAS registration failed rc: %d", rc);\n\t\tcam_unregister_subdev(&(new_csiphy_dev->v4l2_dev_str));\n\t\tgoto csiphy_no_resource;',
                     )
+                if fn == "cam_mem_mgr.c":
+                    s2 = re.sub(
+                        r"static int cam_mem_util_map_cpu_va\(struct dma_buf \*dmabuf,\s*uintptr_t \*vaddr,\s*size_t \*len\)\s*\{.*?\n\}\nstatic int cam_mem_util_unmap_cpu_va\(struct dma_buf \*dmabuf,\s*uint64_t vaddr\)\s*\{.*?\n\}",
+                        r"""static int cam_mem_util_map_cpu_va(struct dma_buf *dmabuf,
+	uintptr_t *vaddr,
+	size_t *len)
+{
+	struct iosys_map map = IOSYS_MAP_INIT_VADDR(NULL);
+	int rc;
+
+	rc = dma_buf_begin_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
+	if (rc) {
+		CAM_ERR(CAM_MEM, "dma begin access failed rc=%d", rc);
+		return rc;
+	}
+
+	rc = dma_buf_vmap_unlocked(dmabuf, &map);
+	if (rc || iosys_map_is_null(&map)) {
+		CAM_ERR(CAM_MEM, "kernel map fail rc=%d", rc);
+		*vaddr = 0;
+		*len = 0;
+		dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
+		return rc ? rc : -ENOSPC;
+	}
+
+	*vaddr = (uintptr_t)map.vaddr;
+	*len = dmabuf->size;
+	return 0;
+}
+
+static int cam_mem_util_unmap_cpu_va(struct dma_buf *dmabuf,
+	uint64_t vaddr)
+{
+	struct iosys_map map = IOSYS_MAP_INIT_VADDR((void *)(uintptr_t)vaddr);
+	int rc = 0;
+
+	if (!dmabuf || !vaddr) {
+		CAM_ERR(CAM_MEM, "Invalid input args %pK %llX", dmabuf, vaddr);
+		return -EINVAL;
+	}
+
+	dma_buf_vunmap_unlocked(dmabuf, &map);
+
+	rc = dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
+	if (rc) {
+		CAM_ERR(CAM_MEM, "Failed in end cpu access, dmabuf=%pK",
+			dmabuf);
+		return rc;
+	}
+
+	return rc;
+}""",
+                        s2,
+                        count=1,
+                        flags=re.DOTALL,
+                    )
                 # Linux 6.18 modpost rejects EXPORT_SYMBOL on static (local) symbols
                 s2 = re.sub(
                     r"^\s*EXPORT_SYMBOL(?:_GPL)?\s*\(\s*(?:cam_ipe_hw_info|cam_bps_hw_info|cam_jpeg_dma_hw_info)\s*\)\s*;\s*$",
