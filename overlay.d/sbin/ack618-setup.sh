@@ -98,6 +98,12 @@ fi
 if [ -f /data/vendor/display/hwc3/mixer_paths_overlay_static.xml ]; then
   mount --bind /data/vendor/display/hwc3/mixer_paths_overlay_static.xml /vendor/etc/mixer_paths_overlay_static.xml 2>>"$LOG"
 fi
+if [ -f /vendor/etc/mixer_paths.xml ]; then
+  sed 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g' /vendor/etc/mixer_paths.xml > /data/vendor/display/hwc3/mixer_paths.xml 2>>"$LOG"
+  chmod 0644 /data/vendor/display/hwc3/mixer_paths.xml
+  chcon u:object_r:vendor_configs_file:s0 /data/vendor/display/hwc3/mixer_paths.xml 2>/dev/null || chcon u:object_r:vendor_file:s0 /data/vendor/display/hwc3/mixer_paths.xml 2>/dev/null || true
+  mount --bind /data/vendor/display/hwc3/mixer_paths.xml /vendor/etc/mixer_paths.xml 2>>"$LOG"
+fi
 
 if [ -f "$MODDIR/files/vulkan.freedreno.so" ]; then
   cp "$MODDIR/files/vulkan.freedreno.so" /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"

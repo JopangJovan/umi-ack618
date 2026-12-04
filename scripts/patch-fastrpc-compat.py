@@ -40,6 +40,22 @@ struct fastrpc_419_invoke_attrs {
 	__u64 attrs;
 };
 
+struct fastrpc_419_invoke_crc {
+	struct fastrpc_419_invoke inv;
+	__u64 fds;
+	__u64 attrs;
+	__u64 crc;
+};
+
+struct fastrpc_419_invoke_perf {
+	struct fastrpc_419_invoke inv;
+	__u64 fds;
+	__u64 attrs;
+	__u64 crc;
+	__u64 perf_kernel;
+	__u64 perf_dsp;
+};
+
 struct fastrpc_419_init {
 	__u32 flags;
 	__u32 pad;
@@ -51,22 +67,41 @@ struct fastrpc_419_init {
 	__s32 memfd;
 };
 
+struct fastrpc_419_init_attrs {
+	struct fastrpc_419_init init;
+	__u32 attrs;
+	__u32 siglen;
+};
+
 struct fastrpc_419_control {
 	__u32 req;
 	__u32 data[2];
 };
 
+struct fastrpc_419_cap {
+	__u32 domain;
+	__u32 attribute_id;
+	__u32 capability;
+};
+
 #define FASTRPC_419_IOCTL_INVOKE	_IOWR('R', 1, struct fastrpc_419_invoke)
 #define FASTRPC_419_IOCTL_MMAP		_IOWR('R', 2, struct fastrpc_req_mmap)
 #define FASTRPC_419_IOCTL_MUNMAP	_IOWR('R', 3, struct fastrpc_req_munmap)
+#define FASTRPC_419_IOCTL_INVOKE_FD4	_IOWR('R', 4, struct fastrpc_419_invoke_fd)
 #define FASTRPC_419_IOCTL_SETMODE	_IOWR('R', 5, __u32)
 #define FASTRPC_419_IOCTL_INIT		_IOWR('R', 6, struct fastrpc_419_init)
+#define FASTRPC_419_IOCTL_INVOKE_ATTRS7	_IOWR('R', 7, struct fastrpc_419_invoke_attrs)
 #define FASTRPC_419_IOCTL_GETINFO	_IOWR('R', 8, __u32)
 #define FASTRPC_419_IOCTL_INVOKE_FD	_IOWR('R', 9, struct fastrpc_419_invoke_fd)
+#define FASTRPC_419_IOCTL_INIT_ATTRS	_IOWR('R', 10, struct fastrpc_419_init_attrs)
+#define FASTRPC_419_IOCTL_INVOKE_CRC11	_IOWR('R', 11, struct fastrpc_419_invoke_crc)
 #define FASTRPC_419_IOCTL_CONTROL	_IOWR('R', 12, struct fastrpc_419_control)
 #define FASTRPC_419_IOCTL_INVOKE_ATTRS	_IOWR('R', 13, struct fastrpc_419_invoke_attrs)
 #define FASTRPC_419_IOCTL_INVOKE_ATTRS24 _IOWR('R', 13, struct fastrpc_419_invoke_fd)
+#define FASTRPC_419_IOCTL_MUNMAP_64	_IOWR('R', 16, struct fastrpc_req_munmap)
+#define FASTRPC_419_IOCTL_GET_CAP	_IOWR('R', 17, struct fastrpc_419_cap)
 #define FASTRPC_419_IOCTL_INVOKE_CRC24	_IOWR('R', 18, struct fastrpc_419_invoke_fd)
+#define FASTRPC_419_IOCTL_INVOKE_PERF	_IOWR('R', 21, struct fastrpc_419_invoke_perf)
 
 static int fastrpc_419_do_invoke(struct fastrpc_user *fl, u32 handle, u32 sc,
 				 u64 pra_ptr, u64 fds_ptr, u64 attrs_ptr)
@@ -162,7 +197,8 @@ static bool fastrpc_419_compat_ioctl(struct fastrpc_user *fl, unsigned int cmd,
 		*out_err = 0;
 		return true;
 	}
-	case FASTRPC_419_IOCTL_INIT: {
+	case FASTRPC_419_IOCTL_INIT:
+	case FASTRPC_419_IOCTL_INIT_ATTRS: {
 		struct fastrpc_419_init init;
 		if (copy_from_user(&init, argp, sizeof(init))) {
 			*out_err = -EFAULT;
@@ -183,6 +219,7 @@ static bool fastrpc_419_compat_ioctl(struct fastrpc_user *fl, unsigned int cmd,
 		*out_err = fastrpc_419_do_invoke(fl, inv.handle, inv.sc, inv.pra, 0, 0);
 		return true;
 	}
+	case FASTRPC_419_IOCTL_INVOKE_FD4:
 	case FASTRPC_419_IOCTL_INVOKE_FD:
 	case FASTRPC_419_IOCTL_INVOKE_ATTRS24:
 	case FASTRPC_419_IOCTL_INVOKE_CRC24: {
@@ -195,7 +232,10 @@ static bool fastrpc_419_compat_ioctl(struct fastrpc_user *fl, unsigned int cmd,
 						 inv.inv.pra, inv.fds, 0);
 		return true;
 	}
-	case FASTRPC_419_IOCTL_INVOKE_ATTRS: {
+	case FASTRPC_419_IOCTL_INVOKE_ATTRS7:
+	case FASTRPC_419_IOCTL_INVOKE_ATTRS:
+	case FASTRPC_419_IOCTL_INVOKE_CRC11:
+	case FASTRPC_419_IOCTL_INVOKE_PERF: {
 		struct fastrpc_419_invoke_attrs inv;
 		if (copy_from_user(&inv, argp, sizeof(inv))) {
 			*out_err = -EFAULT;
@@ -203,6 +243,16 @@ static bool fastrpc_419_compat_ioctl(struct fastrpc_user *fl, unsigned int cmd,
 		}
 		*out_err = fastrpc_419_do_invoke(fl, inv.inv.handle, inv.inv.sc,
 						 inv.inv.pra, inv.fds, inv.attrs);
+		return true;
+	}
+	case FASTRPC_419_IOCTL_GET_CAP: {
+		struct fastrpc_419_cap cap;
+		if (copy_from_user(&cap, argp, sizeof(cap))) {
+			*out_err = -EFAULT;
+			return true;
+		}
+		cap.capability = 0;
+		*out_err = copy_to_user(argp, &cap, sizeof(cap)) ? -EFAULT : 0;
 		return true;
 	}
 	case FASTRPC_419_IOCTL_MMAP: {
@@ -219,6 +269,7 @@ static bool fastrpc_419_compat_ioctl(struct fastrpc_user *fl, unsigned int cmd,
 		return true;
 	}
 	case FASTRPC_419_IOCTL_MUNMAP:
+	case FASTRPC_419_IOCTL_MUNMAP_64:
 		*out_err = fastrpc_req_munmap(fl, argp);
 		return true;
 	default:
@@ -258,6 +309,10 @@ new_name = """\tif (!is_secured && !strcmp(domain, "sdsp"))
 \t\t\t\t\t\t    domain, is_secured ? "-secure" : "");"""
 if old_name in after:
     after = after.replace(old_name, new_name, 1)
+old_enotty = "\tdefault:\n\t\terr = -ENOTTY;"
+new_enotty = "\tdefault:\n\t\tpr_warn_ratelimited(\"fastrpc: unhandled ioctl 0x%x (nr=%u size=%u)\\n\", cmd, _IOC_NR(cmd), _IOC_SIZE(cmd));\n\t\terr = -ENOTTY;"
+if old_enotty in after:
+    after = after.replace(old_enotty, new_enotty, 1)
 old_misc = "\terr = misc_register(&fdev->miscdev);"
 new_misc = "\tfdev->miscdev.mode = 0666;\n\terr = misc_register(&fdev->miscdev);"
 if old_misc in after:
