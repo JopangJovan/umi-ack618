@@ -244,7 +244,11 @@ def main():
                     out.append(f"<&camcc {cid}>")
             elif ph == "0x15":
                 gname = gcc_kona_id_to_name.get(cid)
-                if gname and gname in gcc_sm_name_to_id:
+                if gname == "GCC_CAMERA_AHB_CLK":
+                    # Mainline gcc-sm8250.c permanently enables GCC_CAMERA_AHB_CLK at probe
+                    # (qcom_branch_set_clk_en) and leaves its clock slot NULL; use fixed-clock dummy.
+                    out.append("<&cam_ahb_dummy_clk>")
+                elif gname and gname in gcc_sm_name_to_id:
                     out.append(f"<&gcc {gname}>")
                 else:
                     out.append(f"<&gcc {cid}>")
@@ -466,6 +470,13 @@ def main():
         "};",
         "",
         "/ {",
+        "\t/* Fixed dummy clock for GCC_CAMERA_AHB_CLK (permanently enabled by gcc-sm8250.c) */",
+        "\tcam_ahb_dummy_clk: cam-ahb-dummy-clk {",
+        "\t\tcompatible = \"fixed-clock\";",
+        "\t\t#clock-cells = <0>;",
+        "\t\tclock-frequency = <19200000>;",
+        "\t};",
+        "",
         "\t/* Dummy supply for legacy 4.19 GDSC/CX regulator lookups (real GDSCs use power-domains) */",
         "\tcam_gdsc_dummy: cam-gdsc-dummy-regulator {",
         "\t\tcompatible = \"regulator-fixed\";",

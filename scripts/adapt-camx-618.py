@@ -689,6 +689,15 @@ def adapt_camx(camx_dir: str):
                 if fn == "cam_req_mgr_dev.c":
                     s2 = s2.replace("g_cam_req_mgr_timer_cachep->name", '"crm_timer"')
                     s2 = s2.replace("MODULE_DEVICE_TABLE(of, cam_dt_match);", "MODULE_DEVICE_TABLE(of, cam_req_mgr_dt_match);")
+                    s2 = s2.replace(
+                        "g_dev.video->vfl_type = VFL_TYPE_GRABBER;",
+                        "g_dev.video->vfl_type = VFL_TYPE_GRABBER;\n\tg_dev.video->device_caps = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;",
+                    )
+                if fn == "cam_sync.c":
+                    s2 = s2.replace(
+                        "sync_dev->vdev->vfl_type  = VFL_TYPE_GRABBER;",
+                        "sync_dev->vdev->vfl_type  = VFL_TYPE_GRABBER;\n\tsync_dev->vdev->device_caps = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;",
+                    )
                 if fn == "cam_req_mgr_util.c":
                     s2 = s2.replace("static hdl_count = 0;", "static int hdl_count = 0;")
                 if fn == "cam_smmu_api.c":
