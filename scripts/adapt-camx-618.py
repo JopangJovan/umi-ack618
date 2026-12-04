@@ -549,7 +549,8 @@ subdir-ccflags-y += \
 	-Wno-declaration-after-statement -Wno-implicit-fallthrough \
 	-Wno-format -Wno-pointer-sign -Wno-enum-conversion \
 	-Wno-parentheses-equality -Wno-tautological-compare \
-	-Wno-sometimes-uninitialized -Wno-uninitialized
+	-Wno-sometimes-uninitialized -Wno-uninitialized \
+	-fno-sanitize=bounds,array-bounds,local-bounds -fstrict-flex-arrays=0
 
 obj-y += drivers/
 """

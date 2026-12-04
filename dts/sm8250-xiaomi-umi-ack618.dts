@@ -167,8 +167,19 @@
 &gpi_dma0 { status = "disabled"; };
 &gpi_dma2 { status = "disabled"; };
 &qupv3_id_2 { status = "disabled"; };
-&pm8150b_typec { status = "disabled"; };
-&pm8150b_vbus { status = "disabled"; };
+
+/* Xiaomi Mi 10 IR Blaster (ir-spi on QUP0 SE2 = spi2@988000, FIFO mode without gpi_dma0) */
+&spi2 {
+	status = "okay";
+	/delete-property/ dmas;
+	/delete-property/ dma-names;
+
+	ir-spi@0 {
+		compatible = "ir-spi";
+		reg = <0>;
+		spi-max-frequency = <19200000>;
+	};
+};
 
 /* Expose uart6 as /dev/ttyHS* for Android vendor.qti.bluetooth@1.0 instead of serdev hci0 */
 &uart6 {
