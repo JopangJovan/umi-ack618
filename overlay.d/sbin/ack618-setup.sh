@@ -23,7 +23,8 @@ if [ -f /vendor/firmware/cs35l41-dsp1-spk-prot-revb2.wmfw ]; then
   chmod 0644 /data/vendor/firmware/update/cirrus/* /data/vendor/firmware/update/aw8697_haptic.bin 2>/dev/null || true
 fi
 
-mkdir -p /data/vendor/firmware/update/qca /data/vendor/firmware/update/ath11k/QCA6390/hw2.0
+mkdir -p /data/vendor/firmware/update/qca /data/vendor/firmware/update/ath11k/QCA6390/hw2.0 /data/vendor/firmware/update/qcom
+[ -d /vendor/firmware_mnt/image/sdx55m ] && ln -sfn /vendor/firmware_mnt/image/sdx55m /data/vendor/firmware/update/qcom/sdx55m
 ln -sf /vendor/bt_firmware/image/htbtfw20.tlv /data/vendor/firmware/update/qca/htbtfw20.tlv
 ln -sf /vendor/bt_firmware/image/htnv20.bin /data/vendor/firmware/update/qca/htnv20.bin
 touch /dev/wlan && chmod 0666 /dev/wlan
@@ -123,8 +124,7 @@ for bin in /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64 \
            /vendor/bin/adsprpcd /vendor/bin/cdsprpcd /vendor/bin/qrtr-ns \
            /vendor/bin/hw/vendor.xiaomi.hardware.citsensorservice@1.1-service \
            /vendor/bin/msm_irqbalance /vendor/bin/pm-service /vendor/bin/pm-proxy \
-           /vendor/bin/adpl /vendor/bin/qti /vendor/bin/ATFWD-daemon \
-           /vendor/bin/hw/qcrild; do
+           /vendor/bin/adpl /vendor/bin/ATFWD-daemon; do
   if [ -f "$bin" ]; then
     base=$(basename "$bin")
     cp /debug_ramdisk/sleep-stub.sh "/data/vendor/display/hwc3/stub_$base"

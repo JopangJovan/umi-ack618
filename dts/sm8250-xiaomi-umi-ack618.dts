@@ -323,6 +323,17 @@
 	status = "okay";
 };
 
+/* --- PCIe2 -> Qualcomm SDX55M 5G External Modem (MHI) --- */
+&pcie2 {
+	status = "okay";
+};
+
+&pcie2_phy {
+	vdda-phy-supply = <&vreg_l5a_0p88>;
+	vdda-pll-supply = <&vreg_l9a_1p2>;
+	status = "okay";
+};
+
 &pcieport0 {
 	wifi@0 {
 		compatible = "pci17cb,1101";

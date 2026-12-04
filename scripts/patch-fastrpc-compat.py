@@ -381,6 +381,10 @@ old_enotty = "\tdefault:\n\t\terr = -ENOTTY;"
 new_enotty = "\tdefault:\n\t\tpr_warn_ratelimited(\"fastrpc: unhandled ioctl 0x%x (nr=%u size=%u)\\n\", cmd, _IOC_NR(cmd), _IOC_SIZE(cmd));\n\t\terr = -ENOTTY;"
 if old_enotty in after:
     after = after.replace(old_enotty, new_enotty, 1)
+old_alloc = "\tfl->sctx = fastrpc_session_alloc(fl);\n\tif (!fl->sctx) {"
+new_alloc = "\tfl->sctx = fastrpc_session_alloc(fl);\n\tif (!fl->sctx) {\n\t\tint __tries;\n\t\tfor (__tries = 0; __tries < 50 && !fl->sctx; __tries++) {\n\t\t\tschedule_timeout_interruptible(msecs_to_jiffies(20));\n\t\t\tfl->sctx = fastrpc_session_alloc(fl);\n\t\t}\n\t}\n\tif (!fl->sctx) {"
+if old_alloc in before:
+    before = before.replace(old_alloc, new_alloc, 1)
 old_misc = "\terr = misc_register(&fdev->miscdev);"
 new_misc = "\tfdev->miscdev.mode = 0666;\n\terr = misc_register(&fdev->miscdev);"
 if old_misc in after:
