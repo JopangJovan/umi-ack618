@@ -324,6 +324,22 @@
 };
 
 /* --- PCIe2 -> Qualcomm SDX55M 5G External Modem (MHI) --- */
+&tlmm {
+	ap2mdm-status-hog {
+		gpio-hog;
+		gpios = <56 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "ap2mdm-status";
+	};
+
+	ap2mdm-errfatal-hog {
+		gpio-hog;
+		gpios = <57 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "ap2mdm-errfatal";
+	};
+};
+
 &pcie2 {
 	status = "okay";
 };
