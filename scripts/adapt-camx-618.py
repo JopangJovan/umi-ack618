@@ -675,6 +675,13 @@ def adapt_camx(camx_dir: str):
                     s2 = s2.replace("static hdl_count = 0;", "static int hdl_count = 0;")
                 if fn == "cam_smmu_api.c":
                     s2 = fix_iommu_map_calls(s2)
+                # Linux 6.18 modpost rejects EXPORT_SYMBOL on static (local) symbols
+                s2 = re.sub(
+                    r"^\s*EXPORT_SYMBOL(?:_GPL)?\s*\(\s*(?:cam_ipe_hw_info|cam_bps_hw_info|cam_jpeg_dma_hw_info)\s*\)\s*;\s*$",
+                    "",
+                    s2,
+                    flags=re.MULTILINE,
+                )
                 if fn.endswith(".c"):
                     s2 = convert_driver_callbacks(s2)
                     for rfn in cross_remove_fns:
