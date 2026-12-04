@@ -51,6 +51,7 @@
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
 #include <drm/drm_connector.h>
+#include <drm/drm_crtc.h>
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_panel.h>
@@ -108,6 +109,7 @@ struct mipi_dsi_device *dsi;
 	struct regulator_bulk_data *supplies;
 	int num_supplies;
 	struct backlight_device *bl;
+	struct drm_connector *connector;
 	bool fod_hbm_enabled;
 	struct umi_panel_cfg cfg;
 };
@@ -414,12 +416,49 @@ static int umi_panel_prepare(struct drm_panel *panel)
 		goto err_off;
 
 	/*
-	 * 厂商在 on-sequence 之后再等 ~128 ms 才把 disprate 拉高；这里保守用
-	 * 20 ms（这块屏的 off/on 已经验证过不会丢 DCS，拉高只是选择自刷新档位）。
+	 * Select 60 Hz vs 90 Hz panel refresh rate based on active DRM mode.
+	 * On j2_p2_1_38_0c_0a, register 0xb1 (offset 0x05) = 0x20 selects 60Hz,
+	 * 0x10 selects 90Hz; disprate GPIO (TLMM 50) = 0 (60Hz) / 1 (90Hz).
 	 */
-	if (ctx->disprate_gpio) {
-		msleep(20);
-		gpiod_set_value_cansleep(ctx->disprate_gpio, 1);
+	{
+		u32 vrefresh = ctx->cfg.framerate;
+
+		if (ctx->connector && ctx->connector->state &&
+		    ctx->connector->state->crtc &&
+		    ctx->connector->state->crtc->state) {
+			u32 r = drm_mode_vrefresh(&ctx->connector->state->crtc->state->adjusted_mode);
+			if (r == 60 || r == 90)
+				vrefresh = r;
+		}
+		if (vrefresh == 60) {
+			static const u8 fps60_unlock[] = { 0xf0, 0x5a, 0x5a };
+			static const u8 fps60_off[]    = { 0xb0, 0x05 };
+			static const u8 fps60_val[]    = { 0xb1, 0x20 };
+			static const u8 fps60_ctrl[]   = { 0x53, 0x20 };
+			static const u8 fps60_lock[]   = { 0xf0, 0xa5, 0xa5 };
+
+			mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_unlock, sizeof(fps60_unlock));
+			mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_off, sizeof(fps60_off));
+			mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_val, sizeof(fps60_val));
+			mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_ctrl, sizeof(fps60_ctrl));
+			mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_lock, sizeof(fps60_lock));
+		} else {
+			static const u8 fps90_unlock[] = { 0xf0, 0x5a, 0x5a };
+			static const u8 fps90_off[]    = { 0xb0, 0x05 };
+			static const u8 fps90_val[]    = { 0xb1, 0x10 };
+			static const u8 fps90_ctrl[]   = { 0x53, 0x30 };
+			static const u8 fps90_lock[]   = { 0xf0, 0xa5, 0xa5 };
+
+			mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_unlock, sizeof(fps90_unlock));
+			mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_off, sizeof(fps90_off));
+			mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_val, sizeof(fps90_val));
+			mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_ctrl, sizeof(fps90_ctrl));
+			mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_lock, sizeof(fps90_lock));
+		}
+		if (ctx->disprate_gpio) {
+			msleep(20);
+			gpiod_set_value_cansleep(ctx->disprate_gpio, vrefresh >= 90 ? 1 : 0);
+		}
 	}
 
 	return 0;
@@ -475,23 +514,20 @@ static int umi_panel_unprepare(struct drm_panel *panel)
 	return 0;
 }
 
-static int umi_panel_get_modes(struct drm_panel *panel,
-			       struct drm_connector *connector)
+static int umi_panel_add_mode(struct umi_panel *ctx,
+			      struct drm_connector *connector,
+			      u32 fps, bool preferred)
 {
-	struct umi_panel *ctx = to_umi_panel(panel);
 	struct drm_display_mode *mode;
 	u32 ht = ctx->cfg.width + ctx->cfg.hfp + ctx->cfg.hbp + ctx->cfg.hpw;
 	u32 vt = ctx->cfg.height + ctx->cfg.vfp + ctx->cfg.vbp + ctx->cfg.vpw;
-
-	if (!ctx->cfg.width || !ctx->cfg.height || !vt)
-		return -EINVAL;
 
 	mode = drm_mode_create(connector->dev);
 	if (!mode)
 		return -ENOMEM;
 
-	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
-	mode->clock = DIV_ROUND_CLOSEST(ht * vt * ctx->cfg.framerate, 1000);
+	mode->type = DRM_MODE_TYPE_DRIVER | (preferred ? DRM_MODE_TYPE_PREFERRED : 0);
+	mode->clock = DIV_ROUND_CLOSEST(ht * vt * fps, 1000);
 	mode->hdisplay = ctx->cfg.width;
 	mode->hsync_start = mode->hdisplay + ctx->cfg.hfp;
 	mode->hsync_end = mode->hsync_start + ctx->cfg.hpw;
@@ -502,15 +538,40 @@ static int umi_panel_get_modes(struct drm_panel *panel,
 	mode->vtotal = mode->vsync_end + ctx->cfg.vbp;
 	drm_mode_set_name(mode);
 
-	connector->display_info.width_mm = ctx->cfg.width_mm;
-	connector->display_info.height_mm = ctx->cfg.height_mm;
-
 	dev_info(&ctx->dsi->dev, "mode: %ux%u@%u, %ux%u total, %u kHz\n",
-		 mode->hdisplay, mode->vdisplay, ctx->cfg.framerate,
+		 mode->hdisplay, mode->vdisplay, fps,
 		 mode->htotal, mode->vtotal, mode->clock);
 
 	drm_mode_probed_add(connector, mode);
 	return 1;
+}
+
+static int umi_panel_get_modes(struct drm_panel *panel,
+			       struct drm_connector *connector)
+{
+	struct umi_panel *ctx = to_umi_panel(panel);
+	u32 vt = ctx->cfg.height + ctx->cfg.vfp + ctx->cfg.vbp + ctx->cfg.vpw;
+	int count = 0, ret;
+
+	if (!ctx->cfg.width || !ctx->cfg.height || !vt)
+		return -EINVAL;
+
+	ctx->connector = connector;
+	connector->display_info.width_mm = ctx->cfg.width_mm;
+	connector->display_info.height_mm = ctx->cfg.height_mm;
+
+	ret = umi_panel_add_mode(ctx, connector, ctx->cfg.framerate, true);
+	if (ret < 0)
+		return ret;
+	count += ret;
+
+	if (ctx->cfg.framerate != 60) {
+		ret = umi_panel_add_mode(ctx, connector, 60, false);
+		if (ret > 0)
+			count += ret;
+	}
+
+	return count;
 }
 
 static const struct drm_panel_funcs umi_panel_funcs = {
@@ -533,7 +594,8 @@ static int umi_panel_bl_update(struct backlight_device *bl)
 
 	level = clamp_t(u32, backlight_get_brightness(bl),
 			ctx->cfg.bl_min ?: 1, ctx->cfg.bl_max ?: 0x7ff);
-	return mipi_dsi_dcs_set_display_brightness(ctx->dsi, level);
+	/* Samsung AMOLED panels expect big-endian 16-bit DCS 0x51 [high, low] */
+	return mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, level);
 }
 
 static const struct backlight_ops umi_panel_bl_ops = {

@@ -122,6 +122,7 @@ for dsi_conn in /sys/class/drm/card*-DSI-1; do
   fi
 done
 chmod 0666 /sys/class/backlight/panel0-backlight/brightness \
+           /sys/class/backlight/panel0-backlight/bl_power \
            /sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/fod_hbm 2>/dev/null || true
 
 MODDIR=/data/adb/modules/umi_ack618_gfx
