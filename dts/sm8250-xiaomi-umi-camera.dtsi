@@ -977,7 +977,7 @@
 		msm_cam_icp_fw {
 			compatible = "qcom,msm-cam-smmu-fw-dev";
 			label = "icp";
-			memory-region = <0x25e>;
+			memory-region = <&camera_mem>;
 		};
 
 		msm_cam_smmu_icp {
@@ -1092,7 +1092,7 @@
 		regulator-names = "camss-vdd";
 		camss-vdd-supply = <&cam_gdsc_dummy>;
 		clock-names = "gcc_ahb_clk", "gcc_axi_hf_clk", "gcc_axi_sf_clk", "slow_ahb_clk_src", "cpas_ahb_clk", "cpas_core_ahb_clk", "camnoc_axi_clk_src", "camnoc_axi_clk";
-		clocks = <&gcc 11>, <&gcc 12>, <&gcc 13>, <&camcc CAM_CC_SLOW_AHB_CLK_SRC>, <&camcc CAM_CC_CPAS_AHB_CLK>, <&camcc CAM_CC_CORE_AHB_CLK>, <&camcc CAM_CC_CAMNOC_AXI_CLK_SRC>, <&camcc CAM_CC_SBI_BCR>;
+		clocks = <&gcc GCC_CAMERA_AHB_CLK>, <&gcc GCC_CAMERA_HF_AXI_CLK>, <&gcc GCC_CAMERA_SF_AXI_CLK>, <&camcc CAM_CC_SLOW_AHB_CLK_SRC>, <&camcc CAM_CC_CPAS_AHB_CLK>, <&camcc CAM_CC_CORE_AHB_CLK>, <&camcc CAM_CC_CAMNOC_AXI_CLK_SRC>, <&camcc CAM_CC_CAMNOC_AXI_CLK>;
 		src-clock-name = "camnoc_axi_clk_src";
 		clock-rates = <0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x124f800 0x00 0x00 0x124f800 0x00 0x00 0x00 0x00 0x4c4b400 0x00 0x00 0x11e1a300 0x00 0x00 0x00 0x00 0x4c4b400 0x00 0x00 0x17d78400 0x00 0x00 0x00 0x00 0x4c4b400 0x00 0x00 0x17d78400 0x00 0x00 0x00 0x00 0x4c4b400 0x00 0x00 0x17d78400 0x00 0x00 0x00 0x00 0x4c4b400 0x00 0x00 0x17d78400 0x00 0x00 0x00 0x00 0x4c4b400 0x00 0x00 0x1c9c3800 0x00>;
 		clock-cntl-level = "suspend", "minsvs", "lowsvs", "svs", "svs_l1", "nominal", "nominal_l1", "turbo";
@@ -1802,7 +1802,7 @@
 		clock-names = "bps_ahb_clk", "bps_areg_clk", "bps_axi_clk", "bps_clk_src", "bps_clk";
 		src-clock-name = "bps_clk_src";
 		clock-control-debugfs = "true";
-		clocks = <&camcc CAM_CC_BPS_BCR>, <&camcc CAM_CC_ICP_BCR>, <&camcc CAM_CC_IFE_0_BCR>, <&camcc CAM_CC_IPE_0_BCR>, <&camcc CAM_CC_IFE_1_BCR>;
+		clocks = <&camcc CAM_CC_BPS_AHB_CLK>, <&camcc CAM_CC_BPS_AREG_CLK>, <&camcc CAM_CC_BPS_AXI_CLK>, <&camcc CAM_CC_BPS_CLK_SRC>, <&camcc CAM_CC_BPS_CLK>;
 		clock-rates = <0x00 0x00 0x00 0xbebc200 0x00 0x00 0x00 0x00 0x17d78400 0x00 0x00 0x00 0x00 0x1c9c3800 0x00 0x00 0x00 0x00 0x23c34600 0x00 0x00 0x00 0x00 0x23c34600 0x00>;
 		clock-cntl-level = "lowsvs", "svs", "svs_l1", "nominal", "turbo";
 		status = "ok";
@@ -1893,7 +1893,7 @@
 		compatible = "qcom,geni-i3c";
 		reg = <0x0 0x980000 0x0 0x4000>, <0x0 0xec30000 0x0 0x10000>;
 		clock-names = "se-clk", "m-ahb", "s-ahb";
-		clocks = <&gcc 88>, <&gcc 132>, <&gcc 133>;
+		clocks = <&gcc GCC_QUPV3_WRAP0_S0_CLK>, <&gcc GCC_QUPV3_WRAP_0_M_AHB_CLK>, <&gcc GCC_QUPV3_WRAP_0_S_AHB_CLK>;
 		pinctrl-names = "default", "sleep", "disable";
 		interrupts-extended = <0x01 0x00 0x259 0x04 0x75 0x1f 0x04 0x75 0x1e 0x04>;
 		#address-cells = <0x03>;

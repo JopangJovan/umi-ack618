@@ -12,14 +12,31 @@ STOCK_DTS = "/tmp/stock-live.dts"
 OUT_DTSI = "/Users/jopvan/umi-ack618/dts/sm8250-xiaomi-umi-camera.dtsi"
 KONA_CAMCC_H_CMD = ["git", "-C", "/home/jopvan.guest/work/cam-src", "show", "HEAD:include/dt-bindings/clock/qcom,camcc-kona.h"]
 SM8250_CAMCC_H = "/home/jopvan.guest/work/ack-6.18/include/dt-bindings/clock/qcom,camcc-sm8250.h"
+KONA_GCC_H_CMD = ["git", "-C", "/home/jopvan.guest/work/cam-src", "show", "HEAD:include/dt-bindings/clock/qcom,gcc-kona.h"]
+SM8250_GCC_H = "/home/jopvan.guest/work/ack-6.18/include/dt-bindings/clock/qcom,gcc-sm8250.h"
+
+
+def parse_clock_maps(kona_cmd, sm_path, prefix):
+    kona_h = subprocess.check_output(kona_cmd).decode()
+    sm_h = open(sm_path).read()
+    # Skip *_BCR reset defines so they never collide with clock IDs!
+    kona_id_to_name = {}
+    for k, v in re.findall(rf"#define\s+({prefix}\w+)\s+(\d+)", kona_h):
+        if not k.endswith("_BCR"):
+            kona_id_to_name[int(v)] = k
+    sm_name_to_id = {}
+    for k, v in re.findall(rf"#define\s+({prefix}\w+)\s+(\d+)", sm_h):
+        if not k.endswith("_BCR"):
+            sm_name_to_id[k] = int(v)
+    return kona_id_to_name, sm_name_to_id
 
 
 def parse_camcc_maps():
-    kona_h = subprocess.check_output(KONA_CAMCC_H_CMD).decode()
-    sm_h = open(SM8250_CAMCC_H).read()
-    kona_id_to_name = {int(v): k for k, v in re.findall(r"#define\s+(CAM_CC_\w+)\s+(\d+)", kona_h)}
-    sm_name_to_id = {k: int(v) for k, v in re.findall(r"#define\s+(CAM_CC_\w+)\s+(\d+)", sm_h)}
-    return kona_id_to_name, sm_name_to_id
+    return parse_clock_maps(KONA_CAMCC_H_CMD, SM8250_CAMCC_H, "CAM_CC_")
+
+
+def parse_gcc_maps():
+    return parse_clock_maps(KONA_GCC_H_CMD, SM8250_GCC_H, "GCC_")
 
 
 def extract_node_at(lines, start_idx_1based):
@@ -37,6 +54,7 @@ def extract_node_at(lines, start_idx_1based):
 
 def main():
     kona_id_to_name, sm_name_to_id = parse_camcc_maps()
+    gcc_kona_id_to_name, gcc_sm_name_to_id = parse_gcc_maps()
     lines = open(STOCK_DTS).read().splitlines()
 
     # Build phandle -> (node_name, line_no) map
@@ -225,8 +243,11 @@ def main():
                 else:
                     out.append(f"<&camcc {cid}>")
             elif ph == "0x15":
-                # GCC clock: pass through numeric (or GCC_CAMERA_AHB_CLK etc.)
-                out.append(f"<&gcc {cid}>")
+                gname = gcc_kona_id_to_name.get(cid)
+                if gname and gname in gcc_sm_name_to_id:
+                    out.append(f"<&gcc {gname}>")
+                else:
+                    out.append(f"<&gcc {cid}>")
             else:
                 lbl = ext_map.get(ph, ph)
                 out.append(f"<{lbl} {cid}>")
@@ -342,6 +363,11 @@ def main():
             # Convert interrupts-extended or interrupt-parent
             if s.startswith("interrupt-parent = <"):
                 out_lines.append(f"{indent}interrupt-parent = <&intc>;")
+                continue
+
+            # Convert memory-region = <0x25e> (pil_camera_region@86200000) -> <&camera_mem>
+            if s.startswith("memory-region = <0x25e>"):
+                out_lines.append(f"{indent}memory-region = <&camera_mem>;")
                 continue
 
             # Convert pinctrl-N = <ph1 ph2 ...>

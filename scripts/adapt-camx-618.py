@@ -233,6 +233,24 @@ static inline void dma_buf_kunmap(struct dma_buf *dmabuf, unsigned long pg, void
 {
 }
 
+/* 4.19 -> 6.18: platform_get_resource_byname(IORESOURCE_IRQ) removed for DT devs */
+static inline struct resource *cam_platform_get_irq_res_byname(
+	struct platform_device *pdev, const char *name)
+{
+	int irq = platform_get_irq_byname(pdev, name);
+	struct resource *res;
+	if (irq < 0)
+		return NULL;
+	res = devm_kzalloc(&pdev->dev, sizeof(*res), GFP_KERNEL);
+	if (!res)
+		return NULL;
+	res->start = irq;
+	res->end = irq;
+	res->flags = IORESOURCE_IRQ;
+	res->name = name;
+	return res;
+}
+
 /* 4.19 MSM_BUS_FAB_* */
 #ifndef MSM_BUS_MASTER_CAMSS_TOP
 #define MSM_BUS_MASTER_CAMSS_TOP 0
@@ -675,6 +693,17 @@ def adapt_camx(camx_dir: str):
                     s2 = s2.replace("static hdl_count = 0;", "static int hdl_count = 0;")
                 if fn == "cam_smmu_api.c":
                     s2 = fix_iommu_map_calls(s2)
+                if fn == "cam_soc_util.c":
+                    s2 = re.sub(
+                        r"platform_get_resource_byname\s*\(\s*soc_info->pdev\s*,\s*IORESOURCE_IRQ\s*,\s*soc_info->irq_name\s*\)",
+                        "cam_platform_get_irq_res_byname(soc_info->pdev, soc_info->irq_name)",
+                        s2,
+                    )
+                if fn == "cam_cpas_soc.c":
+                    s2 = s2.replace(
+                        "int cam_cpas_node_tree_cleanup(struct cam_cpas *cpas_core,\n\tstruct cam_cpas_private_soc *soc_private)\n{",
+                        "int cam_cpas_node_tree_cleanup(struct cam_cpas *cpas_core,\n\tstruct cam_cpas_private_soc *soc_private)\n{\n\tif (!cpas_core || !soc_private)\n\t\treturn 0;",
+                    )
                 # Linux 6.18 modpost rejects EXPORT_SYMBOL on static (local) symbols
                 s2 = re.sub(
                     r"^\s*EXPORT_SYMBOL(?:_GPL)?\s*\(\s*(?:cam_ipe_hw_info|cam_bps_hw_info|cam_jpeg_dma_hw_info)\s*\)\s*;\s*$",
