@@ -6,6 +6,7 @@ echo "=== ack618-setup on $(uname -r) ===" > "$LOG"
 /debug_ramdisk/resetprop debug.hwui.renderer skiavk 2>>"$LOG"
 /debug_ramdisk/resetprop ro.bluetooth.a2dp_offload.supported false 2>>"$LOG"
 /debug_ramdisk/resetprop persist.bluetooth.a2dp_offload.disabled true 2>>"$LOG"
+/debug_ramdisk/resetprop ro.boot.fpsensor goodix_fod 2>>"$LOG"
 
 mkdir -p /data/vendor/firmware/update /data/vendor/firmware/update/cirrus
 for pat in adsp slpi cdsp venus; do
@@ -92,10 +93,12 @@ if [ -f /data/vendor/display/hwc3/libacdbloader.so ]; then
   mount --bind /data/vendor/display/hwc3/libacdbloader.so /vendor/lib/libacdbloader.so 2>>"$LOG"
 fi
 if [ -f /data/vendor/display/hwc3/audio_policy_configuration.xml ]; then
+  sed -i 's|sink="primary input" sources="Wired Headset Mic|sink="primary input" sources="Built-In Mic,Built-In Back Mic,Wired Headset Mic|g' /data/vendor/display/hwc3/audio_policy_configuration.xml 2>>"$LOG"
   mount --bind /data/vendor/display/hwc3/audio_policy_configuration.xml /vendor/etc/audio/audio_policy_configuration.xml 2>>"$LOG"
   mount --bind /data/vendor/display/hwc3/audio_policy_configuration.xml /vendor/etc/audio_policy_configuration.xml 2>>"$LOG"
 fi
 if [ -f /data/vendor/display/hwc3/mixer_paths_overlay_static.xml ]; then
+  sed -i 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g' /data/vendor/display/hwc3/mixer_paths_overlay_static.xml 2>>"$LOG"
   mount --bind /data/vendor/display/hwc3/mixer_paths_overlay_static.xml /vendor/etc/mixer_paths_overlay_static.xml 2>>"$LOG"
 fi
 if [ -f /vendor/etc/mixer_paths.xml ]; then
