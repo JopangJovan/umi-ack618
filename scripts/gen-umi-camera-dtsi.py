@@ -385,6 +385,12 @@ def main():
                 k = s.split("=")[0].strip()
                 toks = re.findall(r"0x[0-9a-f]+", s)
                 mapped = [f"<{ext_map[t]}>" for t in toks if t in ext_map]
+                # Stock 108MP s5khmx (qcom,cam-sensor@1 / eeprom@1) relies on cam_res_mgr for MCLK1 (gpio95)
+                if cur_node_name in ("qcom,cam-sensor@1", "qcom,eeprom@1"):
+                    if k == "pinctrl-0" and "<&camx_mclk1_active>" not in mapped:
+                        mapped.insert(0, "<&camx_mclk1_active>")
+                    elif k == "pinctrl-1" and "<&camx_mclk1_suspend>" not in mapped:
+                        mapped.insert(0, "<&camx_mclk1_suspend>")
                 if mapped:
                     out_lines.append(f"{indent}{k} = {', '.join(mapped)};")
                 continue
@@ -432,8 +438,19 @@ def main():
                     out_lines.append(f"{indent}{k} = {', '.join(mapped)};")
                 continue
 
-            # Pass through everything else
-            out_lines.append(f"{indent}{s}")
+            # Convert flash-source / torch-source / switch-source phandles
+            if s.startswith("flash-source = <"):
+                out_lines.append(f"{indent}flash-source = <&cam_flash_src_0>, <&cam_flash_src_1>;")
+                continue
+            if s.startswith("torch-source = <"):
+                out_lines.append(f"{indent}torch-source = <&cam_torch_src_0>, <&cam_torch_src_1>;")
+                continue
+            if s.startswith("switch-source = <"):
+                out_lines.append(f"{indent}switch-source = <&cam_switch_src>;")
+                continue
+
+            # Pass through everything else (round 2.850V -> 2.856V exact 8mV PM8009 step)
+            out_lines.append(f"{indent}{s.replace('0x2b7cd0', '0x2b9440')}")
 
         return "\n".join(out_lines)
 
@@ -451,7 +468,10 @@ def main():
         "&cci1 { status = \"disabled\"; };",
         "&camcc { status = \"okay\"; };",
         "",
-        "/* Add PM8009 LDO1/LDO3/LDO4 camera rails into existing rpmh-regulators */",
+        "/* Add PM8009 LDO1/LDO3/LDO4 camera rails and widen LDO2/LDO5/LDO6 to stock ranges */",
+        "&vreg_l2f_1p3 { regulator-min-microvolt = <1056000>; regulator-max-microvolt = <1304000>; };",
+        "&vreg_l5f_2p8 { regulator-min-microvolt = <2800000>; regulator-max-microvolt = <3000000>; };",
+        "&vreg_l6f_2p8 { regulator-min-microvolt = <2800000>; regulator-max-microvolt = <3000000>; };",
         "&apps_rsc {",
         "\tregulators-2 {",
         "\t\tvreg_l1f_1p1: ldo1 {",
@@ -490,6 +510,33 @@ def main():
         "\t\tregulator-min-microvolt = <1000000>;",
         "\t\tregulator-max-microvolt = <1000000>;",
         "\t\tregulator-always-on;",
+        "\t};",
+        "",
+        "\t/* Camera flash/torch/switch LED trigger descriptors for qcom,camera-flash@0..3 */",
+        "\tcam_flash_src_0: cam-flash-src-0 {",
+        "\t\tqcom,default-led-trigger = \"flash0_trigger\";",
+        "\t\tqcom,max-current = <1000>;",
+        "\t\tqcom,current-ma = <1000>;",
+        "\t\tqcom,duration-ms = <1280>;",
+        "\t};",
+        "\tcam_flash_src_1: cam-flash-src-1 {",
+        "\t\tqcom,default-led-trigger = \"flash1_trigger\";",
+        "\t\tqcom,max-current = <1000>;",
+        "\t\tqcom,current-ma = <1000>;",
+        "\t\tqcom,duration-ms = <1280>;",
+        "\t};",
+        "\tcam_torch_src_0: cam-torch-src-0 {",
+        "\t\tqcom,default-led-trigger = \"torch0_trigger\";",
+        "\t\tqcom,max-current = <300>;",
+        "\t\tqcom,current-ma = <300>;",
+        "\t};",
+        "\tcam_torch_src_1: cam-torch-src-1 {",
+        "\t\tqcom,default-led-trigger = \"torch1_trigger\";",
+        "\t\tqcom,max-current = <300>;",
+        "\t\tqcom,current-ma = <300>;",
+        "\t};",
+        "\tcam_switch_src: cam-switch-src {",
+        "\t\tqcom,default-led-trigger = \"switch2_trigger\";",
         "\t};",
         "",
         "\tcamera_wide_vana_ldo: camera-wide-vana-ldo {",
@@ -550,6 +597,18 @@ def main():
         "",
         "&tlmm {",
         "\n".join(tlmm_pinctrl_out),
+        "\tcamx_mclk1_active: camx_mclk1_active {",
+        "\t\tpins = \"gpio95\";",
+        "\t\tfunction = \"cam_mclk\";",
+        "\t\tdrive-strength = <2>;",
+        "\t\tbias-disable;",
+        "\t};",
+        "\tcamx_mclk1_suspend: camx_mclk1_suspend {",
+        "\t\tpins = \"gpio95\";",
+        "\t\tfunction = \"gpio\";",
+        "\t\tdrive-strength = <2>;",
+        "\t\tbias-pull-down;",
+        "\t};",
         "};",
         "",
         "&pm8009_gpios {",

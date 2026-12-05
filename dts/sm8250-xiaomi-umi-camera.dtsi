@@ -10,7 +10,10 @@
 &cci1 { status = "disabled"; };
 &camcc { status = "okay"; };
 
-/* Add PM8009 LDO1/LDO3/LDO4 camera rails into existing rpmh-regulators */
+/* Add PM8009 LDO1/LDO3/LDO4 camera rails and widen LDO2/LDO5/LDO6 to stock ranges */
+&vreg_l2f_1p3 { regulator-min-microvolt = <1056000>; regulator-max-microvolt = <1304000>; };
+&vreg_l5f_2p8 { regulator-min-microvolt = <2800000>; regulator-max-microvolt = <3000000>; };
+&vreg_l6f_2p8 { regulator-min-microvolt = <2800000>; regulator-max-microvolt = <3000000>; };
 &apps_rsc {
 	regulators-2 {
 		vreg_l1f_1p1: ldo1 {
@@ -49,6 +52,33 @@
 		regulator-min-microvolt = <1000000>;
 		regulator-max-microvolt = <1000000>;
 		regulator-always-on;
+	};
+
+	/* Camera flash/torch/switch LED trigger descriptors for qcom,camera-flash@0..3 */
+	cam_flash_src_0: cam-flash-src-0 {
+		qcom,default-led-trigger = "flash0_trigger";
+		qcom,max-current = <1000>;
+		qcom,current-ma = <1000>;
+		qcom,duration-ms = <1280>;
+	};
+	cam_flash_src_1: cam-flash-src-1 {
+		qcom,default-led-trigger = "flash1_trigger";
+		qcom,max-current = <1000>;
+		qcom,current-ma = <1000>;
+		qcom,duration-ms = <1280>;
+	};
+	cam_torch_src_0: cam-torch-src-0 {
+		qcom,default-led-trigger = "torch0_trigger";
+		qcom,max-current = <300>;
+		qcom,current-ma = <300>;
+	};
+	cam_torch_src_1: cam-torch-src-1 {
+		qcom,default-led-trigger = "torch1_trigger";
+		qcom,max-current = <300>;
+		qcom,current-ma = <300>;
+	};
+	cam_switch_src: cam-switch-src {
+		qcom,default-led-trigger = "switch2_trigger";
 	};
 
 	camera_wide_vana_ldo: camera-wide-vana-ldo {
@@ -224,6 +254,18 @@
 	};
 	camx_sensor3_suspend: camx_sensor3_suspend {
 		pins = "gpio109";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+	camx_mclk1_active: camx_mclk1_active {
+		pins = "gpio95";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+	camx_mclk1_suspend: camx_mclk1_suspend {
+		pins = "gpio95";
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-down;
@@ -491,8 +533,8 @@
 			cam_vaf-supply = <&vreg_l5f_2p8>;
 			regulator-names = "cam_vaf";
 			rgltr-cntrl-support;
-			rgltr-min-voltage = <0x2b7cd0>;
-			rgltr-max-voltage = <0x2b7cd0>;
+			rgltr-min-voltage = <0x2b9440>;
+			rgltr-max-voltage = <0x2b9440>;
 			rgltr-load-current = <0x186a0>;
 		};
 
@@ -503,8 +545,8 @@
 			cam_vaf-supply = <&vreg_l6f_2p8>;
 			regulator-names = "cam_vaf";
 			rgltr-cntrl-support;
-			rgltr-min-voltage = <0x2b7cd0>;
-			rgltr-max-voltage = <0x2b7cd0>;
+			rgltr-min-voltage = <0x2b9440>;
+			rgltr-max-voltage = <0x2b9440>;
 			rgltr-load-current = <0x186a0>;
 		};
 
@@ -541,8 +583,8 @@
 			rgltr-load-current = <0x1d4c0 0x1e8480 0x124f80 0x00>;
 			gpio-no-mux = <0x00>;
 			pinctrl-names = "cam_default", "cam_suspend";
-			pinctrl-0 = <&camx_rear_aux_active>;
-			pinctrl-1 = <&camx_rear_aux_suspend>;
+			pinctrl-0 = <&camx_mclk1_active>, <&camx_rear_aux_active>;
+			pinctrl-1 = <&camx_mclk1_suspend>, <&camx_rear_aux_suspend>;
 			gpios = <&tlmm 95 0>, <&tlmm 62 0>;
 			gpio-reset = <0x01>;
 			gpio-req-tbl-num = <0x00 0x01>;
@@ -568,8 +610,8 @@
 			regulator-names = "cam_vio", "cam_vaf", "cam_clk";
 			rgltr-cntrl-support;
 			pwm-switch;
-			rgltr-min-voltage = <0x1b7740 0x2b7cd0 0x00>;
-			rgltr-max-voltage = <0x1b7740 0x2b7cd0 0x00>;
+			rgltr-min-voltage = <0x1b7740 0x2b9440 0x00>;
+			rgltr-max-voltage = <0x1b7740 0x2b9440 0x00>;
 			rgltr-load-current = <0x1d4c0 0x186a0 0x00>;
 			gpio-no-mux = <0x00>;
 			gpios = <&tlmm 95 0>;
@@ -648,13 +690,13 @@
 			regulator-names = "cam_vio", "cam_vana", "cam_vdig", "cam_vaf", "cam_v_custom1", "cam_v_custom2", "cam_clk";
 			rgltr-cntrl-support;
 			pwm-switch;
-			rgltr-min-voltage = <0x1b7740 0x2ab980 0x10d880 0x2b7cd0 0x2ab980 0x2ab980 0x00>;
-			rgltr-max-voltage = <0x1b7740 0x2ab980 0x10d880 0x2b7cd0 0x2ab980 0x2ab980 0x00>;
+			rgltr-min-voltage = <0x1b7740 0x2ab980 0x10d880 0x2b9440 0x2ab980 0x2ab980 0x00>;
+			rgltr-max-voltage = <0x1b7740 0x2ab980 0x10d880 0x2b9440 0x2ab980 0x2ab980 0x00>;
 			rgltr-load-current = <0x1d4c0 0x1e8480 0x124f80 0x186a0 0x13880 0x13880 0x00>;
 			gpio-no-mux = <0x00>;
 			pinctrl-names = "cam_default", "cam_suspend";
-			pinctrl-0 = <&camx_rear_aux_active>;
-			pinctrl-1 = <&camx_rear_aux_suspend>;
+			pinctrl-0 = <&camx_mclk1_active>, <&camx_rear_aux_active>;
+			pinctrl-1 = <&camx_mclk1_suspend>, <&camx_rear_aux_suspend>;
 			gpios = <&tlmm 95 0>, <&tlmm 62 0>;
 			gpio-reset = <0x01>;
 			gpio-req-tbl-num = <0x00 0x01>;
@@ -763,8 +805,8 @@
 			cam_vaf-supply = <&vreg_l5f_2p8>;
 			regulator-names = "cam_vaf";
 			rgltr-cntrl-support;
-			rgltr-min-voltage = <0x2b7cd0>;
-			rgltr-max-voltage = <0x2b7cd0>;
+			rgltr-min-voltage = <0x2b9440>;
+			rgltr-max-voltage = <0x2b9440>;
 			rgltr-load-current = <0x186a0>;
 		};
 
@@ -1924,36 +1966,36 @@
 	camx_qcom_camera_flash_0_724: qcom,camera-flash@0 {
 		cell-index = <0x00>;
 		compatible = "qcom,camera-flash";
-		flash-source = <0x716 0x717>;
-		torch-source = <0x718 0x719>;
-		switch-source = <0x71a>;
+		flash-source = <&cam_flash_src_0>, <&cam_flash_src_1>;
+		torch-source = <&cam_torch_src_0>, <&cam_torch_src_1>;
+		switch-source = <&cam_switch_src>;
 		status = "ok";
 	};
 
 	camx_qcom_camera_flash_1_72b: qcom,camera-flash@1 {
 		cell-index = <0x01>;
 		compatible = "qcom,camera-flash";
-		flash-source = <0x716 0x717>;
-		torch-source = <0x718 0x719>;
-		switch-source = <0x71a>;
+		flash-source = <&cam_flash_src_0>, <&cam_flash_src_1>;
+		torch-source = <&cam_torch_src_0>, <&cam_torch_src_1>;
+		switch-source = <&cam_switch_src>;
 		status = "ok";
 	};
 
 	camx_qcom_camera_flash_2_72e: qcom,camera-flash@2 {
 		cell-index = <0x02>;
 		compatible = "qcom,camera-flash";
-		flash-source = <0x716 0x717>;
-		torch-source = <0x718 0x719>;
-		switch-source = <0x71a>;
+		flash-source = <&cam_flash_src_0>, <&cam_flash_src_1>;
+		torch-source = <&cam_torch_src_0>, <&cam_torch_src_1>;
+		switch-source = <&cam_switch_src>;
 		status = "ok";
 	};
 
 	camx_qcom_camera_flash_3_71e: qcom,camera-flash@3 {
 		cell-index = <0x03>;
 		compatible = "qcom,camera-flash";
-		flash-source = <0x716 0x717>;
-		torch-source = <0x718 0x719>;
-		switch-source = <0x71a>;
+		flash-source = <&cam_flash_src_0>, <&cam_flash_src_1>;
+		torch-source = <&cam_torch_src_0>, <&cam_torch_src_1>;
+		switch-source = <&cam_switch_src>;
 		status = "ok";
 	};
 

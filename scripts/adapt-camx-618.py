@@ -799,6 +799,20 @@ def adapt_camx(camx_dir: str):
                         "\tif (need_free)\n\t\tgpio_free(gpio);",
                         "\tif (need_free)\n\t\tcam_safe_gpio_free(gpio);",
                     )
+                if fn == "cam_ois_core.c":
+                    s2 = s2.replace(
+                        "\ti2c_reg_setting.addr_type = o_ctrl->opcode.fw_addr_type;",
+                        "\ti2c_reg_setting.addr_type = (o_ctrl->opcode.fw_addr_type > CAMERA_SENSOR_I2C_TYPE_INVALID && o_ctrl->opcode.fw_addr_type < CAMERA_SENSOR_I2C_TYPE_MAX) ? o_ctrl->opcode.fw_addr_type : CAMERA_SENSOR_I2C_TYPE_WORD;",
+                    )
+                    s2 = s2.replace(
+                        '\trc = request_firmware(&fw, fw_name_prog, dev);',
+                        '\tCAM_INFO(CAM_OIS, "OIS FW download: name=%s fw_addr_type=%u prog=0x%x coeff=0x%x inc=%u indata=%u", o_ctrl->ois_name, o_ctrl->opcode.fw_addr_type, o_ctrl->opcode.prog, o_ctrl->opcode.coeff, o_ctrl->opcode.is_addr_increase, o_ctrl->opcode.is_addr_indata);\n\trc = request_firmware(&fw, fw_name_prog, dev);',
+                        1,
+                    )
+                    s2 = s2.replace(
+                        "pwr_dwn:\n\tcam_ois_power_down(o_ctrl);\n\treturn rc;",
+                        "pwr_dwn:\n\tcam_ois_power_down(o_ctrl);\n\to_ctrl->cam_ois_state = CAM_OIS_ACQUIRE;\n\treturn rc;",
+                    )
                 if fn == "cam_cpas_soc.c":
                     s2 = s2.replace(
                         "int cam_cpas_node_tree_cleanup(struct cam_cpas *cpas_core,\n\tstruct cam_cpas_private_soc *soc_private)\n{",
