@@ -103,17 +103,9 @@ if [ -f /data/adb/modules/umi_cam_fix/libcvp2_stub.so ] && [ -f /vendor/lib64/li
   chcon --reference=/vendor/lib64/libcvp2.so /data/adb/modules/umi_cam_fix/libcvp2_stub.so 2>/dev/null || true
   mount --bind /data/adb/modules/umi_cam_fix/libcvp2_stub.so /vendor/lib64/libcvp2.so 2>>"$LOG"
 fi
-if [ -f /data/adb/modules/umi_cam_fix/libgrallocutils_noubwc.so ] && [ -f /vendor/lib64/libgrallocutils.so ]; then
-  chcon --reference=/vendor/lib64/libgrallocutils.so /data/adb/modules/umi_cam_fix/libgrallocutils_noubwc.so 2>/dev/null || true
-  mount --bind /data/adb/modules/umi_cam_fix/libgrallocutils_noubwc.so /vendor/lib64/libgrallocutils.so 2>>"$LOG"
-fi
-if [ -f /data/adb/modules/umi_cam_fix/libcamximageformatutils_noubwc.so ] && [ -f /vendor/lib64/libcamximageformatutils.so ]; then
-  chcon --reference=/vendor/lib64/libcamximageformatutils.so /data/adb/modules/umi_cam_fix/libcamximageformatutils_noubwc.so 2>/dev/null || true
-  mount --bind /data/adb/modules/umi_cam_fix/libcamximageformatutils_noubwc.so /vendor/lib64/libcamximageformatutils.so 2>>"$LOG"
-fi
-if [ -f /data/adb/modules/umi_cam_fix/camera.qcom_noubwc.so ] && [ -f /vendor/lib64/hw/camera.qcom.so ]; then
-  chcon --reference=/vendor/lib64/hw/camera.qcom.so /data/adb/modules/umi_cam_fix/camera.qcom_noubwc.so 2>/dev/null || true
-  mount --bind /data/adb/modules/umi_cam_fix/camera.qcom_noubwc.so /vendor/lib64/hw/camera.qcom.so 2>>"$LOG"
+if [ -f /data/adb/modules/umi_cam_fix/libgrallocutils_ubwcfix.so ] && [ -f /vendor/lib64/libgrallocutils.so ]; then
+  chcon --reference=/vendor/lib64/libgrallocutils.so /data/adb/modules/umi_cam_fix/libgrallocutils_ubwcfix.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_cam_fix/libgrallocutils_ubwcfix.so /vendor/lib64/libgrallocutils.so 2>>"$LOG"
 fi
 if [ -f /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so ] && [ -f /system/lib64/libumi_torch_compat.so ]; then
   chcon --reference=/system/lib64/libumi_torch_compat.so /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so 2>/dev/null || true
@@ -126,7 +118,7 @@ chmod 0666 /sys/class/leds/flashlight/brightness 2>/dev/null || true
 chown cameraserver:camera /sys/class/leds/flashlight/brightness 2>/dev/null || true
 if [ -f /vendor/etc/camera/camxoverridesettings.txt ]; then
   cp -f /vendor/etc/camera/camxoverridesettings.txt /data/local/tmp/camx_ack618.txt 2>/dev/null || true
-  sed -i 's/^iseispreviewSupported=.*/iseispreviewSupported=FALSE/' /data/local/tmp/camx_ack618.txt 2>/dev/null || true
+  sed -i 's/^iseispreviewSupported=.*/iseispreviewSupported=FALSE/; s/^enableGPURotation=.*/enableGPURotation=FALSE/' /data/local/tmp/camx_ack618.txt 2>/dev/null || true
   grep -q '^disableCVPDriver=' /data/local/tmp/camx_ack618.txt 2>/dev/null || echo 'disableCVPDriver=TRUE' >> /data/local/tmp/camx_ack618.txt
   chcon --reference=/vendor/etc/camera/camxoverridesettings.txt /data/local/tmp/camx_ack618.txt 2>/dev/null || true
   mount --bind /data/local/tmp/camx_ack618.txt /vendor/etc/camera/camxoverridesettings.txt 2>>"$LOG"
@@ -236,7 +228,12 @@ if [ -f /vendor/etc/mixer_paths.xml ]; then
   mount --bind /data/vendor/display/hwc3/mixer_paths.xml /vendor/etc/mixer_paths.xml 2>>"$LOG"
 fi
 
-if [ -f "$MODDIR/files/vulkan.freedreno.so" ]; then
+if [ -f /data/adb/modules/umi_cam_fix/vulkan.adreno_yuvfix.so ]; then
+  cp /data/adb/modules/umi_cam_fix/vulkan.adreno_yuvfix.so /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
+  chmod 0644 /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
+  chcon u:object_r:same_process_hal_file:s0 /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
+  mount --bind /data/vendor/display/hwc3/vulkan.freedreno.so /vendor/lib64/hw/vulkan.adreno.so 2>>"$LOG"
+elif [ -f "$MODDIR/files/vulkan.freedreno.so" ]; then
   cp "$MODDIR/files/vulkan.freedreno.so" /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
   chmod 0644 /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
   chcon u:object_r:same_process_hal_file:s0 /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
