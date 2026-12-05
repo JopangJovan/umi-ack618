@@ -103,15 +103,15 @@ static int read_bl_brightness(void)
 	return (n > 0) ? atoi(buf) : -1;
 }
 
-/* Wait until ColorOS wake brightness fade-in finishes so DCS 0x51 doesn't overwrite HBM */
+/* Wait briefly for ColorOS wake brightness ramp to start settling */
 static void wait_bl_settled(void)
 {
 	int prev = read_bl_brightness();
 	int stable = 0;
-	for (int i = 0; i < 12; i++) { /* max 300ms */
-		usleep(25000);
+	for (int i = 0; i < 6; i++) { /* max 120ms */
+		usleep(20000);
 		int cur = read_bl_brightness();
-		if (cur > 0 && cur == prev) {
+		if (cur >= 200 && cur == prev) {
 			stable++;
 			if (stable >= 2)
 				return;
@@ -137,7 +137,8 @@ static bool is_screen_off(void)
 		memset(buf, 0, sizeof(buf));
 		ssize_t n = read(fd, buf, sizeof(buf) - 1);
 		close(fd);
-		if (n > 0 && atoi(buf) <= 0)
+		/* 0 = OFF, ~36 = DOZE_SUSPEND (AOD); ColorOS ON brightness is >= 500 */
+		if (n > 0 && atoi(buf) < 200)
 			return true;
 	}
 	return false;
