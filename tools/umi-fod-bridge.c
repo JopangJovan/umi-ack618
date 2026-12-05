@@ -295,7 +295,7 @@ static void set_hbm_state(bool enable, const char *reason)
 		 */
 		drain_light_ack();
 		send_light_cmd(true);
-		wait_light_ack(35);
+		wait_light_ack(400); /* ~10ms when ON; waits for SF wake in Doze/AOD */
 		usleep(4000); /* allow DPU scanout of latched UmiFodDim before HBM */
 		write_str_file(TMP_DISPLAY_READY, "1\n");
 		chmod(TMP_DISPLAY_READY, 0666);
