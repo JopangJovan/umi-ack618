@@ -552,11 +552,9 @@ int main(void)
 						if (now_in_fod && !in_fod) {
 							in_fod = true;
 							atomic_store(&g_in_fod, true);
-							if (is_screen_off()) {
-								wakeup_screen();
-							} else if (atomic_load(&g_fod_active)) {
+							wakeup_screen();
+							if (atomic_load(&g_fod_active) && !is_screen_off())
 								set_hbm_state(true, "evdev_fod_down");
-							}
 						} else if (!now_in_fod && in_fod) {
 							in_fod = false;
 							atomic_store(&g_in_fod, false);
