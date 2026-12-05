@@ -73,6 +73,10 @@ struct umi_panel_cfg {
 	int hbm_fod_on_seq_len;
 	const u8 *hbm_fod_off_seq;
 	int hbm_fod_off_seq_len;
+	const u8 *timing_switch_60_seq;
+	int timing_switch_60_seq_len;
+	const u8 *timing_switch_90_seq;
+	int timing_switch_90_seq_len;
 	/*
 	 * ★ reset-sequence 是**大端 32 位单元**：<电平 延时ms 电平 延时ms ...>
 	 *   必须按 u32 读（be32_to_cpup），不能按字节读 —— 按字节读出来的全是 0。
@@ -398,31 +402,56 @@ static bool umi_panel_is_seamless_modeset(struct umi_panel *ctx)
 
 static void umi_panel_apply_refresh_rate(struct umi_panel *ctx, u32 vrefresh)
 {
+	unsigned long saved_flags = ctx->dsi->mode_flags;
+	const u8 *seq;
+	int seq_len;
+
+	/*
+	 * Stock qcom,mdss-dsi-timing-switch-command-state = "dsi_hs_mode":
+	 * send the full gamma + refresh-rate switch sequence in HS mode so it
+	 * completes in microseconds without stalling frames or causing flicker.
+	 */
+	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+
 	if (vrefresh == 60) {
+		seq = ctx->cfg.timing_switch_60_seq;
+		seq_len = ctx->cfg.timing_switch_60_seq_len;
+	} else {
+		seq = ctx->cfg.timing_switch_90_seq;
+		seq_len = ctx->cfg.timing_switch_90_seq_len;
+	}
+
+	if (seq && seq_len > 0) {
+		umi_panel_send_seq(ctx, vrefresh == 60 ? "timing-60hz" : "timing-90hz",
+				   seq, seq_len);
+	} else if (vrefresh == 60) {
 		static const u8 fps60_unlock[] = { 0xf0, 0x5a, 0x5a };
+		static const u8 fps60_ctrl[]   = { 0x53, 0x20 };
 		static const u8 fps60_off[]    = { 0xb0, 0x05 };
 		static const u8 fps60_val[]    = { 0xb1, 0x20 };
-		static const u8 fps60_ctrl[]   = { 0x53, 0x20 };
 		static const u8 fps60_lock[]   = { 0xf0, 0xa5, 0xa5 };
 
 		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_unlock, sizeof(fps60_unlock));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_ctrl, sizeof(fps60_ctrl));
 		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_off, sizeof(fps60_off));
 		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_val, sizeof(fps60_val));
-		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_ctrl, sizeof(fps60_ctrl));
 		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_lock, sizeof(fps60_lock));
 	} else {
 		static const u8 fps90_unlock[] = { 0xf0, 0x5a, 0x5a };
+		static const u8 fps90_ctrl[]   = { 0x53, 0x30 };
 		static const u8 fps90_off[]    = { 0xb0, 0x05 };
 		static const u8 fps90_val[]    = { 0xb1, 0x10 };
-		static const u8 fps90_ctrl[]   = { 0x53, 0x30 };
 		static const u8 fps90_lock[]   = { 0xf0, 0xa5, 0xa5 };
 
 		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_unlock, sizeof(fps90_unlock));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_ctrl, sizeof(fps90_ctrl));
 		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_off, sizeof(fps90_off));
 		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_val, sizeof(fps90_val));
-		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_ctrl, sizeof(fps90_ctrl));
 		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_lock, sizeof(fps90_lock));
 	}
+
+	ctx->dsi->mode_flags = saved_flags;
+
 	if (ctx->disprate_gpio)
 		gpiod_set_value_cansleep(ctx->disprate_gpio, vrefresh >= 90 ? 1 : 0);
 }
@@ -450,7 +479,6 @@ static int umi_panel_prepare(struct drm_panel *panel)
 	vrefresh = umi_panel_get_target_vrefresh(ctx);
 
 	if (ctx->seamless_mode_switch) {
-		ctx->seamless_mode_switch = false;
 		dev_info(&ctx->dsi->dev, "seamless refresh rate switch -> %uHz\n", vrefresh);
 		umi_panel_apply_refresh_rate(ctx, vrefresh);
 		return 0;
@@ -507,6 +535,11 @@ static int umi_panel_enable(struct drm_panel *panel)
 	if (ctx->cfg.no_init)
 		return 0;
 
+	if (ctx->seamless_mode_switch) {
+		ctx->seamless_mode_switch = false;
+		return 0;
+	}
+
 	/*
 	 * ★ 这里**不要**再自己往面板写 bl_min。
 	 *   backlight_enable() 会走 backlight_update_status() -> umi_panel_bl_update()，
@@ -561,20 +594,24 @@ static int umi_panel_add_mode(struct umi_panel *ctx,
 {
 	struct drm_display_mode *mode;
 	u32 ht = ctx->cfg.width + ctx->cfg.hfp + ctx->cfg.hbp + ctx->cfg.hpw;
-	u32 vt = ctx->cfg.height + ctx->cfg.vfp + ctx->cfg.vbp + ctx->cfg.vpw;
+	u32 base_vt = ctx->cfg.height + ctx->cfg.vfp + ctx->cfg.vbp + ctx->cfg.vpw;
+	u32 base_fps = ctx->cfg.framerate ?: 60;
+	u32 vt = (fps < base_fps) ? DIV_ROUND_CLOSEST(base_vt * base_fps, fps) : base_vt;
+	u32 vfp = ctx->cfg.vfp + (vt - base_vt);
 
 	mode = drm_mode_create(connector->dev);
 	if (!mode)
 		return -ENOMEM;
 
 	mode->type = DRM_MODE_TYPE_DRIVER | (preferred ? DRM_MODE_TYPE_PREFERRED : 0);
-	mode->clock = DIV_ROUND_CLOSEST(ht * vt * fps, 1000);
+	/* Keep pixel clock constant across 60Hz/90Hz so DSI PHY PLL does not re-lock */
+	mode->clock = DIV_ROUND_CLOSEST(ht * base_vt * base_fps, 1000);
 	mode->hdisplay = ctx->cfg.width;
 	mode->hsync_start = mode->hdisplay + ctx->cfg.hfp;
 	mode->hsync_end = mode->hsync_start + ctx->cfg.hpw;
 	mode->htotal = mode->hsync_end + ctx->cfg.hbp;
 	mode->vdisplay = ctx->cfg.height;
-	mode->vsync_start = mode->vdisplay + ctx->cfg.vfp;
+	mode->vsync_start = mode->vdisplay + vfp;
 	mode->vsync_end = mode->vsync_start + ctx->cfg.vpw;
 	mode->vtotal = mode->vsync_end + ctx->cfg.vbp;
 	drm_mode_set_name(mode);
@@ -922,6 +959,10 @@ static int umi_panel_parse_dt(struct umi_panel *ctx)
 	c->off_seq = of_get_property(np, "xiaomi,off-seq", &c->off_seq_len);
 	c->hbm_fod_on_seq = of_get_property(np, "xiaomi,hbm-fod-on-seq", &c->hbm_fod_on_seq_len);
 	c->hbm_fod_off_seq = of_get_property(np, "xiaomi,hbm-fod-off-seq", &c->hbm_fod_off_seq_len);
+	c->timing_switch_60_seq = of_get_property(np, "xiaomi,timing-switch-60-seq",
+						  &c->timing_switch_60_seq_len);
+	c->timing_switch_90_seq = of_get_property(np, "xiaomi,timing-switch-90-seq",
+						  &c->timing_switch_90_seq_len);
 
 	/*
 	 * ★ 必须按 u32 读！DT 里是大端 32 位单元，按字节读全是 0

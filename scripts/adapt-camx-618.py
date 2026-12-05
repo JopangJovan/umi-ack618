@@ -923,6 +923,36 @@ static int cam_mem_util_unmap_cpu_va(struct dma_buf *dmabuf,
                     s2,
                     flags=re.MULTILINE,
                 )
+                # Give camera EEPROMs (especially GT24P64B on cci1/master 1 for ov13b10)
+                # time to finish POR after cam_vio enable and retry transient cold-boot NACKs.
+                if fn == "cam_eeprom_core.c" and "cam_eeprom_read_memory retry" not in s2:
+                    s2 = s2.replace(
+                        """\t\te_ctrl->cam_eeprom_state = CAM_EEPROM_CONFIG;
+\t\trc = cam_eeprom_read_memory(e_ctrl, &e_ctrl->cal_data);
+\t\tif (rc) {
+\t\t\tCAM_ERR(CAM_EEPROM,
+\t\t\t\t"read_eeprom_memory failed");
+\t\t\tgoto power_down;
+\t\t}""",
+                        """\t\te_ctrl->cam_eeprom_state = CAM_EEPROM_CONFIG;
+\t\t/* cam_eeprom_read_memory retry: allow EEPROM POR after cam_vio ramp */
+\t\tusleep_range(5000, 6000);
+\t\t{
+\t\t\tint retry;
+
+\t\t\tfor (retry = 0; retry < 3; retry++) {
+\t\t\t\trc = cam_eeprom_read_memory(e_ctrl, &e_ctrl->cal_data);
+\t\t\t\tif (!rc)
+\t\t\t\t\tbreak;
+\t\t\t\tusleep_range(5000, 6000);
+\t\t\t}
+\t\t}
+\t\tif (rc) {
+\t\t\tCAM_ERR(CAM_EEPROM,
+\t\t\t\t"read_eeprom_memory failed");
+\t\t\tgoto power_down;
+\t\t}""",
+                    )
                 if fn.endswith(".c"):
                     s2 = convert_driver_callbacks(s2)
                     for rfn in cross_remove_fns:
