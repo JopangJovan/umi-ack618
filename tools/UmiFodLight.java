@@ -17,6 +17,7 @@ public class UmiFodLight {
     private static final int FOD_LAYER = Integer.MAX_VALUE;
     private static final int DIM_LAYER = Integer.MAX_VALUE - 1;
     private static final String FIFO_PATH = "/data/local/tmp/umi-fod-light.fifo";
+    private static final String ACK_FIFO_PATH = "/data/local/tmp/umi-fod-ack.fifo";
     private static final String BL_PATH = "/sys/class/backlight/panel0-backlight/brightness";
 
     private static float calcDimAlpha() {
@@ -26,11 +27,21 @@ public class UmiFodLight {
             if (s != null)
                 raw = Integer.parseInt(s.trim());
         } catch (Exception ignored) {}
-        if (raw >= 1963)
-            return 0.10f;
-        if (raw <= 500)
-            return 0.88f;
-        return 0.10f + 0.78f * (1963.0f - raw) / 1463.0f;
+        /*
+         * Match panel-xiaomi-umi.c quadratic backlight curve (raw 500..1963 -> level 30..2047)
+         * and compensate for OLED gamma 2.2 against FOD HBM (0x51 0d ff = 3583) so the rest
+         * of the screen holds constant perceived brightness across the entire slider range.
+         */
+        double level;
+        if (raw <= 500) {
+            level = 30.0;
+        } else {
+            double num = Math.min(raw - 500, 1463);
+            level = 30.0 + (num * num) * (2047.0 - 30.0) / (1463.0 * 1463.0);
+        }
+        double ratio = Math.max(0.005, Math.min(1.0, level / 3000.0));
+        double alpha = 1.0 - Math.pow(ratio, 1.0 / 2.2);
+        return (float) Math.max(0.14, Math.min(0.88, alpha));
     }
 
     public static void main(String[] args) throws Exception {
@@ -121,6 +132,10 @@ public class UmiFodLight {
                         txApplySync.invoke(tx, true);
                     else
                         txApply.invoke(tx);
+                    try (java.io.FileOutputStream ack = new java.io.FileOutputStream(ACK_FIFO_PATH)) {
+                        ack.write(line.startsWith("1") ? '1' : '0');
+                        ack.flush();
+                    } catch (Exception ignored) {}
                 }
             } catch (Exception e) {
                 Thread.sleep(200);

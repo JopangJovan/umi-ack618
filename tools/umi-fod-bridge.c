@@ -54,6 +54,7 @@
 #define DEV_XIAOMI_TOUCH    "/dev/xiaomi-touch"
 #define TMP_DISPLAY_READY   "/data/local/tmp/fod-display-ready"
 #define LIGHT_FIFO_PATH     "/data/local/tmp/umi-fod-light.fifo"
+#define ACK_FIFO_PATH       "/data/local/tmp/umi-fod-ack.fifo"
 #define LOG_FILE            "/data/local/tmp/umi-fod-bridge.log"
 
 #ifndef BTN_INFO
@@ -143,6 +144,7 @@ static bool is_screen_off(void)
 }
 
 static int g_light_fd = -1;
+static int g_ack_fd = -1;
 static int g_uinput_fd = -1;
 
 static void init_uinput_wakeup(void)
@@ -256,6 +258,27 @@ static int write_sysfs_val(const char *path, const char *val)
 	return (n < 0) ? -1 : 0;
 }
 
+static void wait_light_ack(int timeout_ms)
+{
+	if (g_ack_fd < 0)
+		return;
+	struct pollfd pfd = { .fd = g_ack_fd, .events = POLLIN };
+	if (poll(&pfd, 1, timeout_ms) > 0 && (pfd.revents & POLLIN)) {
+		char buf[32];
+		while (read(g_ack_fd, buf, sizeof(buf)) > 0)
+			;
+	}
+}
+
+static void drain_light_ack(void)
+{
+	if (g_ack_fd < 0)
+		return;
+	char buf[32];
+	while (read(g_ack_fd, buf, sizeof(buf)) > 0)
+		;
+}
+
 static void set_hbm_state(bool enable, const char *reason)
 {
 	pthread_mutex_lock(&g_hbm_lock);
@@ -266,8 +289,14 @@ static void set_hbm_state(bool enable, const char *reason)
 	}
 
 	if (enable) {
+		/*
+		 * Wait for UmiFodLight's txApplySync(true) ACK so UmiFodDim is
+		 * guaranteed committed to SurfaceFlinger regardless of vsync phase.
+		 */
+		drain_light_ack();
 		send_light_cmd(true);
-		usleep(28000); /* 2.5 frames @ 90Hz: guarantees UmiFodDim is scanned out before HBM */
+		wait_light_ack(35);
+		usleep(4000); /* allow DPU scanout of latched UmiFodDim before HBM */
 		write_str_file(TMP_DISPLAY_READY, "1\n");
 		chmod(TMP_DISPLAY_READY, 0666);
 		if (write_sysfs_val(SYSFS_FOD_UI_READY, "1") == 0) {
@@ -279,8 +308,9 @@ static void set_hbm_state(bool enable, const char *reason)
 			log_msg("HBM ON FAILED (%s): %s", reason, strerror(errno));
 		}
 	} else {
+		/* Turn off HBM first, then hide dim layer 5ms later to match panel restore. */
 		int rc = write_sysfs_val(SYSFS_FOD_UI_READY, "0");
-		usleep(28000);
+		usleep(5000);
 		send_light_cmd(false);
 		if (rc == 0) {
 			atomic_store(&g_hbm_on, false);
@@ -424,9 +454,12 @@ int main(void)
 	log_msg("umi-fod-bridge starting (center=%d,%d r=%d)",
 		FOD_CENTER_X, FOD_CENTER_Y, FOD_RADIUS);
 
-	/* Ensure FIFO, uinput KEY_WAKEUP, xiaomi-touch FOD mode (10,1), and clean initial state */
+	/* Ensure FIFOs, uinput KEY_WAKEUP, xiaomi-touch FOD mode (10,1), and clean initial state */
 	mkfifo(LIGHT_FIFO_PATH, 0666);
 	chmod(LIGHT_FIFO_PATH, 0666);
+	mkfifo(ACK_FIFO_PATH, 0666);
+	chmod(ACK_FIFO_PATH, 0666);
+	g_ack_fd = open(ACK_FIFO_PATH, O_RDWR | O_NONBLOCK);
 	init_uinput_wakeup();
 	send_xiaomi_touch_extcmd(10, 1);
 	write_str_file(TMP_DISPLAY_READY, "0\n");
@@ -519,9 +552,11 @@ int main(void)
 						if (now_in_fod && !in_fod) {
 							in_fod = true;
 							atomic_store(&g_in_fod, true);
-							wakeup_screen();
-							if (atomic_load(&g_fod_active) && !is_screen_off())
+							if (is_screen_off()) {
+								wakeup_screen();
+							} else if (atomic_load(&g_fod_active)) {
 								set_hbm_state(true, "evdev_fod_down");
+							}
 						} else if (!now_in_fod && in_fod) {
 							in_fod = false;
 							atomic_store(&g_in_fod, false);

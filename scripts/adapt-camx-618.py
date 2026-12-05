@@ -923,6 +923,72 @@ static int cam_mem_util_unmap_cpu_va(struct dma_buf *dmabuf,
                     s2,
                     flags=re.MULTILINE,
                 )
+                # ACK 6.18 system dma_heap does not implement .get_flags, so dma_buf_get_flags()
+                # always leaves dmabuf_flag=0 and cam_mem_mgr_cache_ops() skips all cache
+                # clean/invalidate ops (corrupting small HW JPEG buffers that fit in L3 cache).
+                if fn == "cam_mem_mgr.c" and "ACK618_CACHE_OPS_FIX" not in s2:
+                    s2 = s2.replace(
+                        """\trc = dma_buf_get_flags(tbl.bufq[idx].dma_buf, &dmabuf_flag);
+\tif (rc) {
+\t\tCAM_ERR(CAM_MEM, "cache get flags failed %d", rc);
+\t\tgoto end;
+\t}
+
+\tif (dmabuf_flag & ION_FLAG_CACHED) {
+\t\tswitch (cmd->mem_cache_ops) {
+\t\tcase CAM_MEM_CLEAN_CACHE:
+\t\t\tcache_dir = DMA_TO_DEVICE;
+\t\t\tbreak;
+\t\tcase CAM_MEM_INV_CACHE:
+\t\t\tcache_dir = DMA_FROM_DEVICE;
+\t\t\tbreak;
+\t\tcase CAM_MEM_CLEAN_INV_CACHE:
+\t\t\tcache_dir = DMA_BIDIRECTIONAL;
+\t\t\tbreak;
+\t\tdefault:
+\t\t\tCAM_ERR(CAM_MEM,
+\t\t\t\t"invalid cache ops :%d", cmd->mem_cache_ops);
+\t\t\trc = -EINVAL;
+\t\t\tgoto end;
+\t\t}
+\t} else {
+\t\tCAM_DBG(CAM_MEM, "BUF is not cached");
+\t\tgoto end;
+\t}
+
+\trc = dma_buf_begin_cpu_access(tbl.bufq[idx].dma_buf,
+\t\t(cmd->mem_cache_ops == CAM_MEM_CLEAN_INV_CACHE) ?
+\t\tDMA_BIDIRECTIONAL : DMA_TO_DEVICE);
+\tif (rc) {
+\t\tCAM_ERR(CAM_MEM, "dma begin access failed rc=%d", rc);
+\t\tgoto end;
+\t}
+
+\trc = dma_buf_end_cpu_access(tbl.bufq[idx].dma_buf,
+\t\tcache_dir);""",
+                        """\t/* ACK618_CACHE_OPS_FIX: system dma-heap has no .get_flags; sync directly */
+\t(void)dmabuf_flag;
+\tswitch (cmd->mem_cache_ops) {
+\tcase CAM_MEM_CLEAN_CACHE:
+\t\tcache_dir = DMA_TO_DEVICE;
+\t\trc = dma_buf_end_cpu_access(tbl.bufq[idx].dma_buf, cache_dir);
+\t\tbreak;
+\tcase CAM_MEM_INV_CACHE:
+\t\tcache_dir = DMA_FROM_DEVICE;
+\t\trc = dma_buf_begin_cpu_access(tbl.bufq[idx].dma_buf, cache_dir);
+\t\tbreak;
+\tcase CAM_MEM_CLEAN_INV_CACHE:
+\t\tcache_dir = DMA_BIDIRECTIONAL;
+\t\trc = dma_buf_begin_cpu_access(tbl.bufq[idx].dma_buf, cache_dir);
+\t\tif (!rc)
+\t\t\trc = dma_buf_end_cpu_access(tbl.bufq[idx].dma_buf, cache_dir);
+\t\tbreak;
+\tdefault:
+\t\tCAM_ERR(CAM_MEM, "invalid cache ops :%d", cmd->mem_cache_ops);
+\t\trc = -EINVAL;
+\t\tgoto end;
+\t}""",
+                    )
                 # Give camera EEPROMs (especially GT24P64B on cci1/master 1 for ov13b10)
                 # time to finish POR after cam_vio enable and retry transient cold-boot NACKs.
                 if fn == "cam_eeprom_core.c" and "cam_eeprom_read_memory retry" not in s2:
