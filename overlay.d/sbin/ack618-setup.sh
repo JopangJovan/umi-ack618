@@ -107,6 +107,18 @@ if [ -f /data/adb/modules/umi_cam_fix/libgrallocutils_ubwcfix.so ] && [ -f /vend
   chcon --reference=/vendor/lib64/libgrallocutils.so /data/adb/modules/umi_cam_fix/libgrallocutils_ubwcfix.so 2>/dev/null || true
   mount --bind /data/adb/modules/umi_cam_fix/libgrallocutils_ubwcfix.so /vendor/lib64/libgrallocutils.so 2>>"$LOG"
 fi
+if [ -f /data/adb/modules/umi_cam_fix/camera.qcom_capturefix.so ] && [ -f /vendor/lib64/hw/camera.qcom.so ]; then
+  chcon --reference=/vendor/lib64/hw/camera.qcom.so /data/adb/modules/umi_cam_fix/camera.qcom_capturefix.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_cam_fix/camera.qcom_capturefix.so /vendor/lib64/hw/camera.qcom.so 2>>"$LOG"
+fi
+if [ -f /data/adb/modules/umi_cam_fix/libcdsprpc_noabort.so ] && [ -f /vendor/lib64/libcdsprpc.so ]; then
+  chcon --reference=/vendor/lib64/libcdsprpc.so /data/adb/modules/umi_cam_fix/libcdsprpc_noabort.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_cam_fix/libcdsprpc_noabort.so /vendor/lib64/libcdsprpc.so 2>>"$LOG"
+fi
+if [ -f /data/adb/modules/umi_cam_fix/com.qti.node.gpu_bypass.so ] && [ -f /vendor/lib64/camera/components/com.qti.node.gpu.so ]; then
+  chcon --reference=/vendor/lib64/camera/components/com.qti.node.gpu.so /data/adb/modules/umi_cam_fix/com.qti.node.gpu_bypass.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_cam_fix/com.qti.node.gpu_bypass.so /vendor/lib64/camera/components/com.qti.node.gpu.so 2>>"$LOG"
+fi
 if [ -f /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so ] && [ -f /system/lib64/libumi_torch_compat.so ]; then
   chcon --reference=/system/lib64/libumi_torch_compat.so /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so 2>/dev/null || true
   mount --bind /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so /system/lib64/libumi_torch_compat.so 2>>"$LOG"
@@ -118,7 +130,7 @@ chmod 0666 /sys/class/leds/flashlight/brightness 2>/dev/null || true
 chown cameraserver:camera /sys/class/leds/flashlight/brightness 2>/dev/null || true
 if [ -f /vendor/etc/camera/camxoverridesettings.txt ]; then
   cp -f /vendor/etc/camera/camxoverridesettings.txt /data/local/tmp/camx_ack618.txt 2>/dev/null || true
-  sed -i 's/^iseispreviewSupported=.*/iseispreviewSupported=FALSE/; s/^enableGPURotation=.*/enableGPURotation=FALSE/' /data/local/tmp/camx_ack618.txt 2>/dev/null || true
+  sed -i 's/^iseispreviewSupported=.*/iseispreviewSupported=FALSE/; s/^enableGPURotation=.*/enableGPURotation=FALSE/; s/^ismfnrbokehsupported=.*/ismfnrbokehsupported=FALSE/; s/^isVideoBokehSupported=.*/isVideoBokehSupported=FALSE/; s/^isFrontVideoBokehSupported=.*/isFrontVideoBokehSupported=FALSE/; s/^isSuperPortraitSupported=.*/isSuperPortraitSupported=FALSE/; s/^isBeautyMakeupSupported=.*/isBeautyMakeupSupported=FALSE/; s/^isVideoBeautifierSupported=.*/isVideoBeautifierSupported=FALSE/; s/^isVideoBeautyScreenshotSupported=.*/isVideoBeautyScreenshotSupported=FALSE/' /data/local/tmp/camx_ack618.txt 2>/dev/null || true
   grep -q '^disableCVPDriver=' /data/local/tmp/camx_ack618.txt 2>/dev/null || echo 'disableCVPDriver=TRUE' >> /data/local/tmp/camx_ack618.txt
   chcon --reference=/vendor/etc/camera/camxoverridesettings.txt /data/local/tmp/camx_ack618.txt 2>/dev/null || true
   mount --bind /data/local/tmp/camx_ack618.txt /vendor/etc/camera/camxoverridesettings.txt 2>>"$LOG"
