@@ -22,6 +22,11 @@ on device-added-/dev/adsprpc-smd
     symlink /dev/adsprpc-smd /dev/sdsprpc-smd
 
 on property:sys.boot_completed=1
+    write /sys/kernel/mm/lru_gen/enabled y
+    write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/top-app/cpu.uclamp.min 10
+    write /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/background/cpu.uclamp.max 50
     exec - root root -- /system/bin/sh -c "[ -c /dev/adsprpc-smd ] && ln -sf /dev/adsprpc-smd /dev/sdsprpc-smd; ln -sf /dev/snd/pcmC0D4p /dev/snd/pcmC0D9p; ln -sf /dev/snd/pcmC0D7p /dev/snd/pcmC0D13p; ln -sf /dev/snd/pcmC0D6c /dev/snd/pcmC0D12c; ln -sf /dev/snd/pcmC0D7c /dev/snd/pcmC0D13c; tinymix 'LCV DSP1 Preload Switch' 1; tinymix 'RCV DSP1 Preload Switch' 1; tinymix 'LCV PCM Source' 'DSP'; tinymix 'RCV PCM Source' 'DSP'; tinymix 'LCV Digital PCM Volume' 817; tinymix 'RCV Digital PCM Volume' 817; tinymix 'LCV Analog PCM Volume' 12; tinymix 'RCV Analog PCM Volume' 12; tinymix 'ADC1 Switch' 1; tinymix 'ADC4 Switch' 1; tinymix 'TX0 MODE' 'ADC_NORMAL'; tinymix 'TX3 MODE' 'ADC_NORMAL'; rm -f /data/local/tmp/umi-fod-light.fifo; mkfifo /data/local/tmp/umi-fod-light.fifo; chmod 0666 /data/local/tmp/umi-fod-light.fifo"
     start ack618_fod_light
     start ack618_fod_bridge

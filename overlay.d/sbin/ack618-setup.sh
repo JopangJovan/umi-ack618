@@ -103,6 +103,27 @@ if [ -f /data/adb/modules/umi_cam_fix/libcvp2_stub.so ] && [ -f /vendor/lib64/li
   chcon --reference=/vendor/lib64/libcvp2.so /data/adb/modules/umi_cam_fix/libcvp2_stub.so 2>/dev/null || true
   mount --bind /data/adb/modules/umi_cam_fix/libcvp2_stub.so /vendor/lib64/libcvp2.so 2>>"$LOG"
 fi
+if [ -f /data/adb/modules/umi_cam_fix/libgrallocutils_noubwc.so ] && [ -f /vendor/lib64/libgrallocutils.so ]; then
+  chcon --reference=/vendor/lib64/libgrallocutils.so /data/adb/modules/umi_cam_fix/libgrallocutils_noubwc.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_cam_fix/libgrallocutils_noubwc.so /vendor/lib64/libgrallocutils.so 2>>"$LOG"
+fi
+if [ -f /data/adb/modules/umi_cam_fix/libcamximageformatutils_noubwc.so ] && [ -f /vendor/lib64/libcamximageformatutils.so ]; then
+  chcon --reference=/vendor/lib64/libcamximageformatutils.so /data/adb/modules/umi_cam_fix/libcamximageformatutils_noubwc.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_cam_fix/libcamximageformatutils_noubwc.so /vendor/lib64/libcamximageformatutils.so 2>>"$LOG"
+fi
+if [ -f /data/adb/modules/umi_cam_fix/camera.qcom_noubwc.so ] && [ -f /vendor/lib64/hw/camera.qcom.so ]; then
+  chcon --reference=/vendor/lib64/hw/camera.qcom.so /data/adb/modules/umi_cam_fix/camera.qcom_noubwc.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_cam_fix/camera.qcom_noubwc.so /vendor/lib64/hw/camera.qcom.so 2>>"$LOG"
+fi
+if [ -f /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so ] && [ -f /system/lib64/libumi_torch_compat.so ]; then
+  chcon --reference=/system/lib64/libumi_torch_compat.so /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so /system/lib64/libumi_torch_compat.so 2>>"$LOG"
+fi
+# Expose /sys/class/leds/flashlight/brightness to cameraserver (libumi_torch_compat.so)
+# and attach switch2_trigger so cam_flash_off() turns it off cleanly
+echo switch2_trigger > /sys/class/leds/flashlight/trigger 2>/dev/null || true
+chmod 0666 /sys/class/leds/flashlight/brightness 2>/dev/null || true
+chown cameraserver:camera /sys/class/leds/flashlight/brightness 2>/dev/null || true
 if [ -f /vendor/etc/camera/camxoverridesettings.txt ]; then
   cp -f /vendor/etc/camera/camxoverridesettings.txt /data/local/tmp/camx_ack618.txt 2>/dev/null || true
   sed -i 's/^iseispreviewSupported=.*/iseispreviewSupported=FALSE/' /data/local/tmp/camx_ack618.txt 2>/dev/null || true
@@ -239,5 +260,19 @@ for bin in /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
     mount --bind "/data/vendor/display/hwc3/stub_$base" "$bin" 2>>"$LOG"
   fi
 done
+
+# Performance tuning: MGLRU, uclamp, GPU 10ms devfreq polling, UFS 3.0 direct dispatch, VM
+echo y > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true
+echo 10 > /sys/class/devfreq/3d00000.gpu/polling_interval 2>/dev/null || true
+for b in /sys/block/sd*; do
+  [ -d "$b/queue" ] || continue
+  echo none > "$b/queue/scheduler" 2>/dev/null || true
+  echo 256 > "$b/queue/read_ahead_kb" 2>/dev/null || true
+  echo 0 > "$b/queue/iostats" 2>/dev/null || true
+  echo 0 > "$b/queue/add_random" 2>/dev/null || true
+done
+echo 60 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
+echo 0 > /proc/sys/vm/page-cluster 2>/dev/null || true
+echo 10 > /proc/sys/vm/stat_interval 2>/dev/null || true
 
 echo "DONE ro.hardware.egl=$(getprop ro.hardware.egl)" >> "$LOG"
