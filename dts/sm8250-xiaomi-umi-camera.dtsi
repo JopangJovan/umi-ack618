@@ -54,7 +54,7 @@
 		regulator-always-on;
 	};
 
-	/* Camera flash/torch/switch LED trigger descriptors for qcom,camera-flash@0..3 */
+	/* Camera flash/torch/switch LED trigger descriptors for qcom,camera-flash-umi@0..3 */
 	cam_flash_src_0: cam-flash-src-0 {
 		qcom,default-led-trigger = "flash0_trigger";
 		qcom,max-current = <1500>;
@@ -628,7 +628,7 @@
 			clock-rates = <0x124f800>;
 		};
 
-		qcom,cam-sensor@0 {
+		qcom,cam-sensor-umi@0 {
 			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x00>;
 			compatible = "qcom,cam-sensor";
@@ -668,7 +668,7 @@
 			clock-rates = <0x16e3600>;
 		};
 
-		qcom,cam-sensor@1 {
+		qcom,cam-sensor-umi@1 {
 			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x01>;
 			compatible = "qcom,cam-sensor";
@@ -877,7 +877,7 @@
 			status = "ok";
 		};
 
-		qcom,cam-sensor@2 {
+		qcom,cam-sensor-umi@2 {
 			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x02>;
 			compatible = "qcom,cam-sensor";
@@ -915,7 +915,7 @@
 			clock-rates = <0x16e3600>;
 		};
 
-		qcom,cam-sensor@3 {
+		qcom,cam-sensor-umi@3 {
 			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x03>;
 			compatible = "qcom,cam-sensor";
@@ -955,7 +955,7 @@
 			clock-rates = <0x124f800>;
 		};
 
-		qcom,cam-sensor@4 {
+		qcom,cam-sensor-umi@4 {
 			power-domains = <&camcc TITAN_TOP_GDSC>;
 			cell-index = <0x04>;
 			compatible = "qcom,cam-sensor";
@@ -1805,7 +1805,6 @@
 		num-bps = <0x01>;
 		status = "ok";
 		icp_pc_en;
-		ipe_bps_pc_en;
 	};
 
 	camx_qcom_a5_ac00000_5ba: qcom,a5@ac00000 {
@@ -1963,7 +1962,7 @@
 		status = "disabled";
 	};
 
-	camx_qcom_camera_flash_0_724: qcom,camera-flash@0 {
+	camx_qcom_camera_flash_0_724: qcom,camera-flash-umi@0 {
 		cell-index = <0x00>;
 		compatible = "qcom,camera-flash";
 		flash-source = <&cam_flash_src_0>, <&cam_flash_src_1>;
@@ -1972,7 +1971,7 @@
 		status = "ok";
 	};
 
-	camx_qcom_camera_flash_1_72b: qcom,camera-flash@1 {
+	camx_qcom_camera_flash_1_72b: qcom,camera-flash-umi@1 {
 		cell-index = <0x01>;
 		compatible = "qcom,camera-flash";
 		flash-source = <&cam_flash_src_0>, <&cam_flash_src_1>;
@@ -1981,7 +1980,7 @@
 		status = "ok";
 	};
 
-	camx_qcom_camera_flash_2_72e: qcom,camera-flash@2 {
+	camx_qcom_camera_flash_2_72e: qcom,camera-flash-umi@2 {
 		cell-index = <0x02>;
 		compatible = "qcom,camera-flash";
 		flash-source = <&cam_flash_src_0>, <&cam_flash_src_1>;
@@ -1990,7 +1989,7 @@
 		status = "ok";
 	};
 
-	camx_qcom_camera_flash_3_71e: qcom,camera-flash@3 {
+	camx_qcom_camera_flash_3_71e: qcom,camera-flash-umi@3 {
 		cell-index = <0x03>;
 		compatible = "qcom,camera-flash";
 		flash-source = <&cam_flash_src_0>, <&cam_flash_src_1>;

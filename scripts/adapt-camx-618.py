@@ -803,6 +803,21 @@ def adapt_camx(camx_dir: str):
                         "\tif (need_free)\n\t\tgpio_free(gpio);",
                         "\tif (need_free)\n\t\tcam_safe_gpio_free(gpio);",
                     )
+                if fn == "cam_smmu_api.c":
+                    # Linux 6.18 dma_buf_map_attachment coalesces table->nents to 1 via iommu_dma_map_sg,
+                    # whereas iommu_map_sg iterates sg->length over physical entries (table->orig_nents).
+                    s2 = s2.replace(
+                        "secheap_buf->table->sgl,\n\t\tsecheap_buf->table->nents,",
+                        "secheap_buf->table->sgl,\n\t\tsecheap_buf->table->orig_nents,",
+                    )
+                    s2 = s2.replace(
+                        "iommu_map_sg(domain, iova, table->sgl, table->nents,",
+                        "iommu_map_sg(domain, iova, table->sgl, table->orig_nents,",
+                    )
+                    s2 = s2.replace(
+                        "table->sgl,\n\t\ttable->nents,\n\t\tiommu_dir,",
+                        "table->sgl,\n\t\ttable->orig_nents,\n\t\tiommu_dir,",
+                    )
                 if fn == "cam_flash_dev.c":
                     s2 = s2.replace(
                         '\t\tCAM_DBG(CAM_FLASH, "CAM_QUERY_CAP");\n\t\tflash_cap.slot_info = fctrl->soc_info.index;',

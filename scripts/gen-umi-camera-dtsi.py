@@ -313,7 +313,7 @@ def main():
                 if depth == 1 and gdsc_pd and is_top_soc:
                     out_lines.append(f"{indent}\tpower-domains = <&camcc {gdsc_pd}>;")
                 elif depth == 2 and is_top_soc and any(
-                    node_hdr.startswith(p) for p in ("qcom,cam-sensor@", "qcom,eeprom@", "qcom,ois@")
+                    node_hdr.startswith(p) for p in ("qcom,cam-sensor-umi@", "qcom,eeprom@", "qcom,ois@")
                 ):
                     out_lines.append(f"{indent}\tpower-domains = <&camcc TITAN_TOP_GDSC>;")
                 continue
@@ -385,8 +385,8 @@ def main():
                 k = s.split("=")[0].strip()
                 toks = re.findall(r"0x[0-9a-f]+", s)
                 mapped = [f"<{ext_map[t]}>" for t in toks if t in ext_map]
-                # Stock 108MP s5khmx (qcom,cam-sensor@1 / eeprom@1) relies on cam_res_mgr for MCLK1 (gpio95)
-                if cur_node_name in ("qcom,cam-sensor@1", "qcom,eeprom@1"):
+                # Stock 108MP s5khmx (qcom,cam-sensor-umi@1 / eeprom@1) relies on cam_res_mgr for MCLK1 (gpio95)
+                if cur_node_name in ("qcom,cam-sensor-umi@1", "qcom,eeprom@1"):
                     if k == "pinctrl-0" and "<&camx_mclk1_active>" not in mapped:
                         mapped.insert(0, "<&camx_mclk1_active>")
                     elif k == "pinctrl-1" and "<&camx_mclk1_suspend>" not in mapped:
@@ -512,7 +512,7 @@ def main():
         "\t\tregulator-always-on;",
         "\t};",
         "",
-        "\t/* Camera flash/torch/switch LED trigger descriptors for qcom,camera-flash@0..3 */",
+        "\t/* Camera flash/torch/switch LED trigger descriptors for qcom,camera-flash-umi@0..3 */",
         "\tcam_flash_src_0: cam-flash-src-0 {",
         "\t\tqcom,default-led-trigger = \"flash0_trigger\";",
         "\t\tqcom,max-current = <1500>;",
