@@ -304,8 +304,12 @@ static inline struct resource *cam_platform_get_irq_res_byname(
 static inline struct dma_buf *ion_alloc(size_t len, unsigned int heap_id_mask,
 					unsigned int flags)
 {
-	struct dma_heap *heap = dma_heap_find("qcom,system");
+	struct dma_heap *heap = NULL;
 	struct dma_buf *buf;
+	if (!(flags & ION_FLAG_CACHED))
+		heap = dma_heap_find("system-uncached");
+	if (!heap)
+		heap = dma_heap_find("qcom,system");
 	if (!heap)
 		heap = dma_heap_find("system");
 	if (!heap)
@@ -798,6 +802,11 @@ def adapt_camx(camx_dir: str):
                     s2 = s2.replace(
                         "\tif (need_free)\n\t\tgpio_free(gpio);",
                         "\tif (need_free)\n\t\tcam_safe_gpio_free(gpio);",
+                    )
+                if fn == "cam_flash_dev.c":
+                    s2 = s2.replace(
+                        '\t\tCAM_DBG(CAM_FLASH, "CAM_QUERY_CAP");\n\t\tflash_cap.slot_info = fctrl->soc_info.index;',
+                        '\t\tflash_cap.slot_info = fctrl->soc_info.index;\n\t\tCAM_INFO(CAM_FLASH, "CAM_QUERY_CAP slot=%u flash=%u/%u dur=%u torch=%u/%u", flash_cap.slot_info, soc_private->flash_max_current[0], soc_private->flash_max_current[1], soc_private->flash_max_duration[0], soc_private->torch_max_current[0], soc_private->torch_max_current[1]);',
                     )
                 if fn == "cam_ois_core.c":
                     s2 = s2.replace(

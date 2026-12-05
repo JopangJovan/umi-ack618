@@ -57,24 +57,24 @@
 	/* Camera flash/torch/switch LED trigger descriptors for qcom,camera-flash@0..3 */
 	cam_flash_src_0: cam-flash-src-0 {
 		qcom,default-led-trigger = "flash0_trigger";
-		qcom,max-current = <1000>;
+		qcom,max-current = <1500>;
 		qcom,current-ma = <1000>;
 		qcom,duration-ms = <1280>;
 	};
 	cam_flash_src_1: cam-flash-src-1 {
 		qcom,default-led-trigger = "flash1_trigger";
-		qcom,max-current = <1000>;
+		qcom,max-current = <1500>;
 		qcom,current-ma = <1000>;
 		qcom,duration-ms = <1280>;
 	};
 	cam_torch_src_0: cam-torch-src-0 {
 		qcom,default-led-trigger = "torch0_trigger";
-		qcom,max-current = <300>;
+		qcom,max-current = <500>;
 		qcom,current-ma = <300>;
 	};
 	cam_torch_src_1: cam-torch-src-1 {
 		qcom,default-led-trigger = "torch1_trigger";
-		qcom,max-current = <300>;
+		qcom,max-current = <500>;
 		qcom,current-ma = <300>;
 	};
 	cam_switch_src: cam-switch-src {
