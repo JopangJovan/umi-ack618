@@ -99,6 +99,10 @@ if [ -f /data/adb/modules/umi_cam_fix/libsynx_stub.so ] && [ -f /vendor/lib64/li
   chcon --reference=/vendor/lib64/libsynx.so /data/adb/modules/umi_cam_fix/libsynx_stub.so 2>/dev/null || true
   mount --bind /data/adb/modules/umi_cam_fix/libsynx_stub.so /vendor/lib64/libsynx.so 2>>"$LOG"
 fi
+if [ -f /data/adb/modules/umi_cam_fix/libcvp2_stub.so ] && [ -f /vendor/lib64/libcvp2.so ]; then
+  chcon --reference=/vendor/lib64/libcvp2.so /data/adb/modules/umi_cam_fix/libcvp2_stub.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_cam_fix/libcvp2_stub.so /vendor/lib64/libcvp2.so 2>>"$LOG"
+fi
 if [ -f /vendor/etc/camera/camxoverridesettings.txt ]; then
   cp -f /vendor/etc/camera/camxoverridesettings.txt /data/local/tmp/camx_ack618.txt 2>/dev/null || true
   sed -i 's/^iseispreviewSupported=.*/iseispreviewSupported=FALSE/' /data/local/tmp/camx_ack618.txt 2>/dev/null || true

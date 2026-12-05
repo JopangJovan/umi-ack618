@@ -112,6 +112,7 @@ struct mipi_dsi_device *dsi;
 	struct drm_connector *connector;
 	bool fod_hbm_enabled;
 	bool fod_conn_attr_created;
+	bool seamless_mode_switch;
 	struct umi_panel_cfg cfg;
 };
 
@@ -383,13 +384,80 @@ static int umi_panel_power_on(struct umi_panel *ctx)
 
 /* ------------------------------------------------------------------ drm_panel */
 
+static bool umi_panel_is_seamless_modeset(struct umi_panel *ctx)
+{
+	struct drm_crtc *crtc;
+
+	if (!ctx->connector || !ctx->connector->state)
+		return false;
+	crtc = ctx->connector->state->crtc;
+	if (!crtc || !crtc->state)
+		return false;
+	return crtc->state->active && crtc->state->mode_changed;
+}
+
+static void umi_panel_apply_refresh_rate(struct umi_panel *ctx, u32 vrefresh)
+{
+	if (vrefresh == 60) {
+		static const u8 fps60_unlock[] = { 0xf0, 0x5a, 0x5a };
+		static const u8 fps60_off[]    = { 0xb0, 0x05 };
+		static const u8 fps60_val[]    = { 0xb1, 0x20 };
+		static const u8 fps60_ctrl[]   = { 0x53, 0x20 };
+		static const u8 fps60_lock[]   = { 0xf0, 0xa5, 0xa5 };
+
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_unlock, sizeof(fps60_unlock));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_off, sizeof(fps60_off));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_val, sizeof(fps60_val));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_ctrl, sizeof(fps60_ctrl));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_lock, sizeof(fps60_lock));
+	} else {
+		static const u8 fps90_unlock[] = { 0xf0, 0x5a, 0x5a };
+		static const u8 fps90_off[]    = { 0xb0, 0x05 };
+		static const u8 fps90_val[]    = { 0xb1, 0x10 };
+		static const u8 fps90_ctrl[]   = { 0x53, 0x30 };
+		static const u8 fps90_lock[]   = { 0xf0, 0xa5, 0xa5 };
+
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_unlock, sizeof(fps90_unlock));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_off, sizeof(fps90_off));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_val, sizeof(fps90_val));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_ctrl, sizeof(fps90_ctrl));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_lock, sizeof(fps90_lock));
+	}
+	if (ctx->disprate_gpio)
+		gpiod_set_value_cansleep(ctx->disprate_gpio, vrefresh >= 90 ? 1 : 0);
+}
+
+static u32 umi_panel_get_target_vrefresh(struct umi_panel *ctx)
+{
+	u32 vrefresh = ctx->cfg.framerate;
+
+	if (ctx->connector && ctx->connector->state &&
+	    ctx->connector->state->crtc &&
+	    ctx->connector->state->crtc->state) {
+		u32 r = drm_mode_vrefresh(&ctx->connector->state->crtc->state->adjusted_mode);
+		if (r == 60 || r == 90)
+			vrefresh = r;
+	}
+	return vrefresh;
+}
+
 static int umi_panel_prepare(struct drm_panel *panel)
 {
 	struct umi_panel *ctx = to_umi_panel(panel);
+	u32 vrefresh;
 	int ret;
 
+	vrefresh = umi_panel_get_target_vrefresh(ctx);
+
+	if (ctx->seamless_mode_switch) {
+		ctx->seamless_mode_switch = false;
+		dev_info(&ctx->dsi->dev, "seamless refresh rate switch -> %uHz\n", vrefresh);
+		umi_panel_apply_refresh_rate(ctx, vrefresh);
+		return 0;
+	}
+
 	dev_info(&ctx->dsi->dev, "prepare %ux%u@%uHz%s%s\n",
-		 ctx->cfg.width, ctx->cfg.height, ctx->cfg.framerate,
+		 ctx->cfg.width, ctx->cfg.height, vrefresh,
 		 ctx->cfg.dsc ? " (DSC)" : "",
 		 ctx->cfg.no_init ? " [no-init]" : "");
 
@@ -421,46 +489,9 @@ static int umi_panel_prepare(struct drm_panel *panel)
 	 * On j2_p2_1_38_0c_0a, register 0xb1 (offset 0x05) = 0x20 selects 60Hz,
 	 * 0x10 selects 90Hz; disprate GPIO (TLMM 50) = 0 (60Hz) / 1 (90Hz).
 	 */
-	{
-		u32 vrefresh = ctx->cfg.framerate;
-
-		if (ctx->connector && ctx->connector->state &&
-		    ctx->connector->state->crtc &&
-		    ctx->connector->state->crtc->state) {
-			u32 r = drm_mode_vrefresh(&ctx->connector->state->crtc->state->adjusted_mode);
-			if (r == 60 || r == 90)
-				vrefresh = r;
-		}
-		if (vrefresh == 60) {
-			static const u8 fps60_unlock[] = { 0xf0, 0x5a, 0x5a };
-			static const u8 fps60_off[]    = { 0xb0, 0x05 };
-			static const u8 fps60_val[]    = { 0xb1, 0x20 };
-			static const u8 fps60_ctrl[]   = { 0x53, 0x20 };
-			static const u8 fps60_lock[]   = { 0xf0, 0xa5, 0xa5 };
-
-			mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_unlock, sizeof(fps60_unlock));
-			mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_off, sizeof(fps60_off));
-			mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_val, sizeof(fps60_val));
-			mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_ctrl, sizeof(fps60_ctrl));
-			mipi_dsi_dcs_write_buffer(ctx->dsi, fps60_lock, sizeof(fps60_lock));
-		} else {
-			static const u8 fps90_unlock[] = { 0xf0, 0x5a, 0x5a };
-			static const u8 fps90_off[]    = { 0xb0, 0x05 };
-			static const u8 fps90_val[]    = { 0xb1, 0x10 };
-			static const u8 fps90_ctrl[]   = { 0x53, 0x30 };
-			static const u8 fps90_lock[]   = { 0xf0, 0xa5, 0xa5 };
-
-			mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_unlock, sizeof(fps90_unlock));
-			mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_off, sizeof(fps90_off));
-			mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_val, sizeof(fps90_val));
-			mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_ctrl, sizeof(fps90_ctrl));
-			mipi_dsi_dcs_write_buffer(ctx->dsi, fps90_lock, sizeof(fps90_lock));
-		}
-		if (ctx->disprate_gpio) {
-			msleep(20);
-			gpiod_set_value_cansleep(ctx->disprate_gpio, vrefresh >= 90 ? 1 : 0);
-		}
-	}
+	umi_panel_apply_refresh_rate(ctx, vrefresh);
+	if (ctx->disprate_gpio)
+		msleep(20);
 
 	return 0;
 
@@ -496,6 +527,12 @@ static int umi_panel_disable(struct drm_panel *panel)
 	if (ctx->cfg.no_init)
 		return 0;
 
+	if (umi_panel_is_seamless_modeset(ctx)) {
+		ctx->seamless_mode_switch = true;
+		return 0;
+	}
+
+	ctx->seamless_mode_switch = false;
 	if (ctx->bl)
 		backlight_disable(ctx->bl);
 	return 0;
@@ -506,6 +543,9 @@ static int umi_panel_unprepare(struct drm_panel *panel)
 	struct umi_panel *ctx = to_umi_panel(panel);
 
 	if (ctx->cfg.no_init)
+		return 0;
+
+	if (ctx->seamless_mode_switch)
 		return 0;
 
 	umi_panel_send_seq(ctx, "off-sequence",

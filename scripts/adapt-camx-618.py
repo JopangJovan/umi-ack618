@@ -823,6 +823,13 @@ def adapt_camx(camx_dir: str):
                         '\t\tCAM_DBG(CAM_FLASH, "CAM_QUERY_CAP");\n\t\tflash_cap.slot_info = fctrl->soc_info.index;',
                         '\t\tflash_cap.slot_info = fctrl->soc_info.index;\n\t\tCAM_INFO(CAM_FLASH, "CAM_QUERY_CAP slot=%u flash=%u/%u dur=%u torch=%u/%u", flash_cap.slot_info, soc_private->flash_max_current[0], soc_private->flash_max_current[1], soc_private->flash_max_duration[0], soc_private->torch_max_current[0], soc_private->torch_max_current[1]);',
                     )
+                if fn == "cam_icp_hw_mgr.c":
+                    # Signed path_index can be negative when path_data_type < CAM_AXI_PATH_DATA_IPE_START_OFFSET,
+                    # bypassing `path_index >= MAX` and triggering Linux 6.18 UBSAN_BOUNDS trap.
+                    s2 = s2.replace(
+                        "if (path_index >= CAM_ICP_MAX_PER_PATH_VOTES) {",
+                        "if (path_index < 0 || path_index >= CAM_ICP_MAX_PER_PATH_VOTES) {",
+                    )
                 if fn == "cam_ois_core.c":
                     s2 = s2.replace(
                         "\ti2c_reg_setting.addr_type = o_ctrl->opcode.fw_addr_type;",
