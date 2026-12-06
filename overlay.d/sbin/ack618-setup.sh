@@ -289,7 +289,7 @@ for bin in /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
   fi
 done
 
-# Load ashmem compat + 36 safe OnePlus 15 CPU, MM, stability, devinfo, network, & HANS .ko modules
+# Load ashmem compat + 47 OnePlus 15 CPU, MM, stability, devinfo, network, & HANS .ko modules
 for ko in \
     ashmem_compat.ko \
     oplus_proactive_compact.ko \
@@ -298,6 +298,10 @@ for ko in \
     oplus_bsp_waker_identify.ko \
     horae_shell_temp.ko \
     oplus_devinfo.ko \
+    oplus_bsp_sched_assist.ko \
+    oplus_bsp_frame_boost.ko \
+    oplus_bsp_lz4k.ko \
+    oplus_bsp_hybridswap.ko \
     oplus_kswapd_opt.ko \
     oplus_mglru_opt.ko \
     oplus_dynamic_readahead.ko \
@@ -307,12 +311,19 @@ for ko in \
     oplus_bsp_file_read_record.ko \
     oplus_bsp_dump_tasks_mem.ko \
     oplus_bsp_look_around.ko \
+    oplus_bsp_process_reclaim.ko \
+    oplus_bsp_zram_opt.ko \
+    oplus_bsp_uxmem_opt.ko \
     oplus_bsp_afs_config.ko \
     oplus_freqqos_monitor.ko \
+    oplus_bsp_task_cpustats.ko \
     oplus_bsp_omrg.ko \
     oplus_bsp_smart_freq.ko \
     oplus_bsp_task_sched.ko \
+    oplus_bsp_atd.ko \
     oplus_bsp_freq_tune_policy.ko \
+    oplus_bsp_midas.ko \
+    oplus_bsp_game_opt.ko \
     oplus_procs_load.ko \
     oplus_freeze_process_hook.ko \
     oplus_hans.ko \

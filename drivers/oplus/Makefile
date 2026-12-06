@@ -75,6 +75,20 @@ oplus_bsp_zram_opt-y := mm/zram_opt/zram_opt.o
 obj-m += oplus_bsp_uxmem_opt.o
 oplus_bsp_uxmem_opt-y := mm/uxmem_opt/uxmem_opt.o
 
+obj-m += oplus_bsp_process_reclaim.o
+oplus_bsp_process_reclaim-y := mm/process_reclaim/process_reclaim.o
+
+obj-m += oplus_bsp_lz4k.o
+oplus_bsp_lz4k-y := mm/hybridswap_zram/lz4k/lz4k.o \
+	mm/hybridswap_zram/lz4k/lz4k_compress.o \
+	mm/hybridswap_zram/lz4k/lz4k_decompress.o
+
+ccflags-y += -DCONFIG_HYBRIDSWAP -DCONFIG_HYBRIDSWAP_SWAPD -DCONFIG_HYBRIDSWAP_OPLUS_ZRAM -I$(src)/mm/hybridswap_zram -I$(src)/mm/hybridswap_zram/hybridswap
+obj-m += oplus_bsp_hybridswap.o
+oplus_bsp_hybridswap-y := mm/hybridswap_zram/hybridswap/hybridmain.o \
+	mm/hybridswap_zram/hybridswap/hybridswapd.o \
+	mm/hybridswap_zram/hybridswap/display.o
+
 # CPU & Scheduler
 ccflags-y += -I$(src)/cpu/oplus_omrg -I$(src)/cpu/smart_freq -I$(src)/cpu/power_diag -I$(src)/cpu/thermal -I$(src)/cpu/frame_boost
 
@@ -132,6 +146,39 @@ oplus_bsp_frame_boost-y := cpu/frame_boost/cluster_boost.o \
 	cpu/frame_boost/frame_info.o \
 	cpu/frame_boost/frame_sysctl.o \
 	cpu/frame_boost/frame_timer.o
+
+obj-m += oplus_bsp_midas.o
+oplus_bsp_midas-y := cpu/midas/binder_stats_dev.o \
+	cpu/midas/midas_dev.o \
+	cpu/midas/midas_ioctl.o \
+	cpu/midas/midas_cpu.o \
+	cpu/midas/midas_mem.o \
+	cpu/midas/midas_module.o
+
+ccflags-y += -I$(src)/cpu/game_opt -DCONFIG_OPLUS_FEATURE_GEAS
+obj-m += oplus_bsp_game_opt.o
+oplus_bsp_game_opt-y := cpu/game_opt/cpu_load.o \
+	cpu/game_opt/cpufreq_limits.o \
+	cpu/game_opt/debug.o \
+	cpu/game_opt/early_detect.o \
+	cpu/game_opt/game_ctrl.o \
+	cpu/game_opt/rt_info.o \
+	cpu/game_opt/task_load_track.o \
+	cpu/game_opt/task_util.o \
+	cpu/game_opt/multi_task_util.o \
+	cpu/game_opt/multi_rt_info.o \
+	cpu/game_opt/yield_opt.o \
+	cpu/game_opt/frame_load.o \
+	cpu/game_opt/frame_sync.o \
+	cpu/game_opt/task_boost/heavy_task_boost.o \
+	cpu/game_opt/task_boost/boost_proc.o \
+	cpu/game_opt/frame_detect/frame_detect.o \
+	cpu/game_opt/oem_data/game_oem_data.o \
+	cpu/game_opt/critical_task_boost.o \
+	cpu/game_opt/geas_ctrl.o \
+	cpu/game_opt/hybrid_frame_sync.o \
+	cpu/game_opt/game_sysctl.o \
+	cpu/game_opt/rwsem_opt.o
 
 # Network
 ccflags-y += -DQCOM_PLATFORM

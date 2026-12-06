@@ -276,12 +276,19 @@ static int proc_task_cpustats_init(void)
 	task_info = NULL;
 	task_cpustats = NULL;
 
-	task_info = proc_mkdir(TASK_CPUSTATS_FILE, NULL);
-
-	if (!task_info)
-		task_cpustats = proc_mkdir(TASK_CPUSTATS_PROC_EXIST_NODE, NULL);
-	else
-		task_cpustats = proc_mkdir(TASK_CPUSTATS_PROC_NODE, task_info);
+	{
+		struct file *f = filp_open("/proc/" TASK_CPUSTATS_FILE, O_RDONLY | O_DIRECTORY, 0);
+		if (!IS_ERR(f)) {
+			filp_close(f, NULL);
+			task_cpustats = proc_mkdir(TASK_CPUSTATS_PROC_EXIST_NODE, NULL);
+		} else {
+			task_info = proc_mkdir(TASK_CPUSTATS_FILE, NULL);
+			if (!task_info)
+				task_cpustats = proc_mkdir(TASK_CPUSTATS_PROC_EXIST_NODE, NULL);
+			else
+				task_cpustats = proc_mkdir(TASK_CPUSTATS_PROC_NODE, task_info);
+		}
+	}
 
 	if (!task_cpustats) {
 		task_err("create proc/task_info/task_cpustats failed\n");
@@ -401,3 +408,4 @@ module_init(oplus_task_cpustats_init);
 module_exit(oplus_task_cpustats_exit);
 MODULE_DESCRIPTION("Oplus Task Cpustats Vender Hooks Driver");
 MODULE_LICENSE("GPL v2");
+MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
