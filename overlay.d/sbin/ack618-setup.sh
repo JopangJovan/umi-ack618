@@ -288,8 +288,20 @@ for bin in /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
   fi
 done
 
-# Load OnePlus 15 performance & HANS freezer .ko modules (if present in /vendor/lib/modules or /data/adb/modules/umi_oplus_ko)
-for ko in oplus_proactive_compact.ko oplus_kswapd_opt.ko oplus_dynamic_readahead.ko oplus_hans.ko; do
+# Load OnePlus 15 performance & HANS freezer .ko modules (if present in /data/adb/modules/umi_oplus_ko or /vendor/lib/modules)
+for ko in \
+    oplus_proactive_compact.ko \
+    oplus_kswapd_opt.ko \
+    oplus_mglru_opt.ko \
+    oplus_dynamic_readahead.ko \
+    oplus_kshrink_slabd.ko \
+    oplus_pcppages_opt.ko \
+    oplus_sigkill_diagnosis.ko \
+    oplus_procs_load.ko \
+    oplus_freeze_process_hook.ko \
+    oplus_standby_netlink.ko \
+    oplus_game_first.ko \
+    oplus_hans.ko; do
   for dir in /data/adb/modules/umi_oplus_ko /vendor/lib/modules; do
     if [ -f "$dir/$ko" ]; then
       insmod "$dir/$ko" >>"$LOG" 2>&1 && echo "loaded $dir/$ko" >>"$LOG"
