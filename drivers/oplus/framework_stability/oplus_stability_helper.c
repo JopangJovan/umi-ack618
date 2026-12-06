@@ -181,4 +181,5 @@ module_exit(helper_exit);
 
 MODULE_DESCRIPTION("oplus stability helper");
 MODULE_LICENSE("GPL v2");
+MODULE_IMPORT_NS("MINIDUMP");
 MODULE_IMPORT_NS("DMA_BUF");
