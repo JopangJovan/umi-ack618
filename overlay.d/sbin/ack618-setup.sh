@@ -288,6 +288,16 @@ for bin in /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
   fi
 done
 
+# Load OnePlus 15 performance & HANS freezer .ko modules (if present in /vendor/lib/modules or /data/adb/modules/umi_oplus_ko)
+for ko in oplus_proactive_compact.ko oplus_kswapd_opt.ko oplus_dynamic_readahead.ko oplus_hans.ko; do
+  for dir in /data/adb/modules/umi_oplus_ko /vendor/lib/modules; do
+    if [ -f "$dir/$ko" ]; then
+      insmod "$dir/$ko" >>"$LOG" 2>&1 && echo "loaded $dir/$ko" >>"$LOG"
+      break
+    fi
+  done
+done
+
 # Performance tuning: MGLRU, uclamp, GPU 10ms devfreq polling, UFS 3.0 direct dispatch, VM
 echo y > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true
 echo 10 > /sys/class/devfreq/3d00000.gpu/polling_interval 2>/dev/null || true

@@ -138,11 +138,19 @@ cp "$OUT/arch/arm64/boot/dts/qcom/sm8250-xiaomi-umi-ack618.dtb" "$DIST/"
 cp "$OUT/.config" "$DIST/effective.config"
 
 if [ "${DTB_ONLY:-0}" != "1" ]; then
-  echo "=== Building Image.gz (-j$(nproc)) ==="
+  echo "=== Building Image.gz + in-tree modules (-j$(nproc)) ==="
   make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
     CC="ccache clang" HOSTCC="ccache clang" \
-    -j"$(nproc)" Image.gz
+    -j"$(nproc)" Image.gz modules
   cp "$OUT/arch/arm64/boot/Image.gz" "$DIST/Image.gz"
+
+  echo "=== Building OnePlus 15 loadable .ko modules (drivers/oplus) ==="
+  make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+    CC="ccache clang" HOSTCC="ccache clang" \
+    M="$REPO_ROOT/drivers/oplus" -j"$(nproc)" modules
+  mkdir -p "$DIST/modules"
+  cp "$REPO_ROOT/drivers/oplus"/*.ko "$DIST/modules/"
+  ls -lh "$DIST/modules"
 fi
 
 ccache -s || true
