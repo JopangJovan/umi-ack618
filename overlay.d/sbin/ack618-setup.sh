@@ -289,9 +289,9 @@ for bin in /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
   fi
 done
 
-# Load 44 safe OnePlus 15 CPU, MM, stability, devinfo, network, & HANS .ko modules
-# (Do NOT load ashmem_compat.ko: sys.use_memfd=true + /dev/ashmem crashes Chrome/WebView renderers in libcutils)
+# Load ashmem compat + 44 safe OnePlus 15 CPU, MM, stability, devinfo, network, & HANS .ko modules
 for ko in \
+    ashmem_compat.ko \
     oplus_proactive_compact.ko \
     oplus_bsp_mm_osvelte.ko \
     oplus_freq_qos_arbiter.ko \
