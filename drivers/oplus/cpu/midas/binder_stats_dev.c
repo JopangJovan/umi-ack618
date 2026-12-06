@@ -89,6 +89,7 @@ struct binder_stats_item {
  * items size is max_item_cnt, it is config by user.
  * items size BINDER_STATS_MAX_COUNT_LIMIT is invalid.
  */
+#define binder_stats oplus_binder_stats_buf
 struct binder_stats {
 	unsigned int max_item_cnt;
 	unsigned int valid_item_cnt;
@@ -789,7 +790,7 @@ static int user_binder_stats_add_intreresting_uid(struct binder_stats_user_conte
 	return ret;
 }
 
-static int set_driver_binder_stats_srvmgr_init() {
+static int set_driver_binder_stats_srvmgr_init(void) {
 	BINDER_STATS_LOGI("BDS_MGR task_tgid_nr:%d\n", task_tgid_nr(current));
 	g_binder_stats_driver.srvmgr_tgid = task_tgid_nr(current);
 	return 0;
@@ -1169,6 +1170,7 @@ void binder_proc_transaction_hook(void *data,
 	struct task_struct *caller_task, struct task_struct *binder_proc_task, struct task_struct *binder_th_task,
 	int node_debug_id, struct binder_transaction *t, bool pending_async) {
 	unsigned int code = t ? t->code : 0;
+	(void)code;
 	unsigned long flags;
 	struct binder_stats_handle_name_node *handle_name_tmp;
 	struct binder_stats_handle_name_node *handle_name_find;

@@ -155,7 +155,9 @@ oplus_bsp_midas-y := cpu/midas/binder_stats_dev.o \
 	cpu/midas/midas_mem.o \
 	cpu/midas/midas_module.o
 
-ccflags-y += -I$(src)/cpu/game_opt -DCONFIG_OPLUS_FEATURE_GEAS
+ccflags-y += -I$(src)/cpu/game_opt -DCONFIG_OPLUS_FEATURE_GEAS -DCONFIG_OPLUS_FEATURE_BINDER_STATS_ENABLE
+obj-m += oplus_sched_assist_proc.o
+oplus_sched_assist_proc-y := cpu/oplus_sched_assist_proc.o
 obj-m += oplus_bsp_game_opt.o
 oplus_bsp_game_opt-y := cpu/game_opt/cpu_load.o \
 	cpu/game_opt/cpufreq_limits.o \

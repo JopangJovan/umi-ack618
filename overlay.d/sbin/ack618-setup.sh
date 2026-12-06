@@ -289,7 +289,7 @@ for bin in /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
   fi
 done
 
-# Load ashmem compat + 43 safe OnePlus 15 CPU, MM, stability, devinfo, network, & HANS .ko modules
+# Load ashmem compat + 44 safe OnePlus 15 CPU, MM, stability, devinfo, network, & HANS .ko modules
 for ko in \
     ashmem_compat.ko \
     oplus_proactive_compact.ko \
@@ -298,6 +298,7 @@ for ko in \
     oplus_bsp_waker_identify.ko \
     horae_shell_temp.ko \
     oplus_devinfo.ko \
+    oplus_sched_assist_proc.ko \
     oplus_bsp_lz4k.ko \
     oplus_bsp_hybridswap.ko \
     oplus_kswapd_opt.ko \
@@ -342,7 +343,7 @@ for ko in \
     fi
   done
 done
-chmod 0666 /dev/ashmem 2>/dev/null || true
+chmod 0666 /dev/ashmem /dev/binder_stats /dev/midas_dev 2>/dev/null || true
 
 # Performance tuning: MGLRU, uclamp, GPU 10ms devfreq polling, UFS 3.0 direct dispatch, VM
 echo y > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true

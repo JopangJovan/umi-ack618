@@ -16,6 +16,8 @@ on early-init
     setprop persist.bluetooth.a2dp_offload.disabled true
     setprop vendor.usb.use_ffs_mtp 1
     setprop wifi.direct.interface p2p-dev-wlan0
+    setprop log.tag.OplusNetlinkConnect S
+    setprop log.tag.OplusNetlinkSocket S
 
 on post-fs-data
     exec - root root -- /system/bin/sh /debug_ramdisk/ack618-setup.sh
@@ -57,6 +59,15 @@ on property:init.svc.vendor.dataqti=running
 
 on property:init.svc.loc_sys_service=running
     stop loc_sys_service
+
+on property:init.svc.vendor.displayfeature-hal-1-0=running
+    stop vendor.displayfeature-hal-1-0
+
+on property:init.svc.oplusHmbirdBpfManager=running
+    stop oplusHmbirdBpfManager
+
+on property:init.svc.oplusHmbirdBpfManager=restarting
+    stop oplusHmbirdBpfManager
 
 on property:sys.usb.config=mtp && property:sys.usb.configfs=1
     rm /config/usb_gadget/g1/configs/b.1/f1
