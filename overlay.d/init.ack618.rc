@@ -26,6 +26,9 @@ on post-fs-data
 on device-added-/dev/adsprpc-smd
     symlink /dev/adsprpc-smd /dev/sdsprpc-smd
 
+on property:sys.use_memfd=true
+    setprop sys.use_memfd false
+
 on property:sys.boot_completed=1
     write /sys/kernel/mm/lru_gen/enabled y
     write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1

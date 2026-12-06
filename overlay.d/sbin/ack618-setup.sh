@@ -344,6 +344,7 @@ for ko in \
   done
 done
 chmod 0666 /dev/ashmem /dev/binder_stats /dev/midas_dev 2>/dev/null || true
+setprop sys.use_memfd false
 
 # Performance tuning: MGLRU, uclamp, GPU 10ms devfreq polling, UFS 3.0 direct dispatch, VM
 echo y > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true
