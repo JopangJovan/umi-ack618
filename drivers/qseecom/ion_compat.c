@@ -13,9 +13,11 @@
 #include <linux/dma-mapping.h>
 #include <linux/fs.h>
 #include <linux/ioctl.h>
+#include <linux/list.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/qtee_shmbridge.h>
 #include <linux/scatterlist.h>
@@ -25,6 +27,7 @@
 
 #define ION_IOC_MAGIC 'I'
 #define ION_SYSTEM_HEAP_ID 25
+#define ION_FLAG_CACHED    1U
 
 struct ion_allocation_data {
 	__u64 len;
@@ -56,24 +59,73 @@ struct ion_heap_query {
 #define ION_IOC_ALLOC      _IOWR(ION_IOC_MAGIC, 0, struct ion_allocation_data)
 #define ION_IOC_HEAP_QUERY _IOWR(ION_IOC_MAGIC, 8, struct ion_heap_query)
 
+struct ion_compat_attachment {
+	struct device *dev;
+	struct sg_table *table;
+	struct list_head list;
+	bool mapped;
+};
+
 struct ion_compat_buf {
 	struct device *dev;
 	void *vaddr;
 	dma_addr_t daddr;
 	struct qtee_shm tzshm;
 	bool is_tzshm;
+	bool cached;
+	struct mutex lock;
+	struct list_head attachments;
 	struct page **pages;
 	unsigned long nr_pages;
 	size_t size;
 };
 
 static struct device *ion_compat_dev;
+static struct device *ion_uncached_dev;
+
+static int ion_compat_attach(struct dma_buf *dmabuf,
+			     struct dma_buf_attachment *att)
+{
+	struct ion_compat_buf *buf = dmabuf->priv;
+	struct ion_compat_attachment *a;
+
+	a = kzalloc(sizeof(*a), GFP_KERNEL);
+	if (!a)
+		return -ENOMEM;
+
+	a->dev = att->dev;
+	INIT_LIST_HEAD(&a->list);
+	att->priv = a;
+
+	mutex_lock(&buf->lock);
+	list_add(&a->list, &buf->attachments);
+	mutex_unlock(&buf->lock);
+	return 0;
+}
+
+static void ion_compat_detach(struct dma_buf *dmabuf,
+			      struct dma_buf_attachment *att)
+{
+	struct ion_compat_buf *buf = dmabuf->priv;
+	struct ion_compat_attachment *a = att->priv;
+
+	if (!a)
+		return;
+
+	mutex_lock(&buf->lock);
+	list_del(&a->list);
+	mutex_unlock(&buf->lock);
+	kfree(a);
+	att->priv = NULL;
+}
 
 static struct sg_table *ion_compat_map_dma_buf(struct dma_buf_attachment *att,
 					       enum dma_data_direction dir)
 {
 	struct ion_compat_buf *buf = att->dmabuf->priv;
+	struct ion_compat_attachment *a = att->priv;
 	struct sg_table *sgt;
+	unsigned long attrs;
 	int ret;
 
 	sgt = kzalloc(sizeof(*sgt), GFP_KERNEL);
@@ -87,11 +139,19 @@ static struct sg_table *ion_compat_map_dma_buf(struct dma_buf_attachment *att,
 			kfree(sgt);
 			return ERR_PTR(ret);
 		}
-		ret = dma_map_sgtable(att->dev, sgt, dir, 0);
+		attrs = att->dma_map_attrs |
+			(buf->cached ? 0 : DMA_ATTR_SKIP_CPU_SYNC);
+		ret = dma_map_sgtable(att->dev, sgt, dir, attrs);
 		if (ret) {
 			sg_free_table(sgt);
 			kfree(sgt);
 			return ERR_PTR(ret);
+		}
+		if (a) {
+			mutex_lock(&buf->lock);
+			a->table = sgt;
+			a->mapped = true;
+			mutex_unlock(&buf->lock);
 		}
 		return sgt;
 	}
@@ -124,9 +184,19 @@ static void ion_compat_unmap_dma_buf(struct dma_buf_attachment *att,
 				     enum dma_data_direction dir)
 {
 	struct ion_compat_buf *buf = att->dmabuf->priv;
+	struct ion_compat_attachment *a = att->priv;
 
-	if (buf->pages)
-		dma_unmap_sgtable(att->dev, sgt, dir, 0);
+	if (buf->pages) {
+		unsigned long attrs = att->dma_map_attrs |
+			(buf->cached ? 0 : DMA_ATTR_SKIP_CPU_SYNC);
+		if (a) {
+			mutex_lock(&buf->lock);
+			a->mapped = false;
+			a->table = NULL;
+			mutex_unlock(&buf->lock);
+		}
+		dma_unmap_sgtable(att->dev, sgt, dir, attrs);
+	}
 	sg_free_table(sgt);
 	kfree(sgt);
 }
@@ -153,16 +223,19 @@ static void ion_compat_release(struct dma_buf *dmabuf)
 static int ion_compat_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 {
 	struct ion_compat_buf *buf = dmabuf->priv;
+	pgprot_t prot;
 	unsigned long addr, i;
 	int ret;
 
 	if (buf->pages) {
+		prot = buf->cached ? vma->vm_page_prot :
+				     pgprot_writecombine(vma->vm_page_prot);
 		addr = vma->vm_start;
 		i = vma->vm_pgoff;
 		while (addr < vma->vm_end && i < buf->nr_pages) {
 			ret = remap_pfn_range(vma, addr,
 					      page_to_pfn(buf->pages[i]),
-					      PAGE_SIZE, vma->vm_page_prot);
+					      PAGE_SIZE, prot);
 			if (ret)
 				return ret;
 			addr += PAGE_SIZE;
@@ -183,8 +256,9 @@ static int ion_compat_vmap(struct dma_buf *dmabuf, struct iosys_map *map)
 	struct ion_compat_buf *buf = dmabuf->priv;
 
 	if (buf->pages) {
-		void *vaddr = vmap(buf->pages, buf->nr_pages, VM_MAP,
-				   PAGE_KERNEL);
+		pgprot_t prot = buf->cached ? PAGE_KERNEL :
+					      pgprot_writecombine(PAGE_KERNEL);
+		void *vaddr = vmap(buf->pages, buf->nr_pages, VM_MAP, prot);
 		if (!vaddr)
 			return -ENOMEM;
 		iosys_map_set_vaddr(map, vaddr);
@@ -206,16 +280,44 @@ static void ion_compat_vunmap(struct dma_buf *dmabuf, struct iosys_map *map)
 static int ion_compat_begin_cpu_access(struct dma_buf *dmabuf,
 				       enum dma_data_direction dir)
 {
+	struct ion_compat_buf *buf = dmabuf->priv;
+	struct ion_compat_attachment *a;
+
+	if (!buf->pages || !buf->cached)
+		return 0;
+
+	mutex_lock(&buf->lock);
+	list_for_each_entry(a, &buf->attachments, list) {
+		if (!a->mapped || !a->table)
+			continue;
+		dma_sync_sgtable_for_cpu(a->dev, a->table, dir);
+	}
+	mutex_unlock(&buf->lock);
 	return 0;
 }
 
 static int ion_compat_end_cpu_access(struct dma_buf *dmabuf,
 				     enum dma_data_direction dir)
 {
+	struct ion_compat_buf *buf = dmabuf->priv;
+	struct ion_compat_attachment *a;
+
+	if (!buf->pages || !buf->cached)
+		return 0;
+
+	mutex_lock(&buf->lock);
+	list_for_each_entry(a, &buf->attachments, list) {
+		if (!a->mapped || !a->table)
+			continue;
+		dma_sync_sgtable_for_device(a->dev, a->table, dir);
+	}
+	mutex_unlock(&buf->lock);
 	return 0;
 }
 
 static const struct dma_buf_ops ion_compat_dmabuf_ops = {
+	.attach           = ion_compat_attach,
+	.detach           = ion_compat_detach,
 	.map_dma_buf      = ion_compat_map_dma_buf,
 	.unmap_dma_buf    = ion_compat_unmap_dma_buf,
 	.release          = ion_compat_release,
@@ -255,6 +357,24 @@ static int ion_compat_alloc_pages(struct ion_compat_buf *buf)
 			return -ENOMEM;
 		}
 	}
+
+	/*
+	 * Flush initial __GFP_ZERO CPU cachelines to RAM for uncached buffers
+	 * before non-coherent DMA (e.g. CamX IFE/IPE) or write-combine mappings
+	 * access the pages, matching drivers/dma-buf/heaps/system_heap.c.
+	 */
+	if (!buf->cached && ion_uncached_dev) {
+		struct sg_table sgt;
+
+		if (!sg_alloc_table_from_pages(&sgt, buf->pages, buf->nr_pages,
+					       0, buf->size, GFP_KERNEL)) {
+			if (!dma_map_sgtable(ion_uncached_dev, &sgt,
+					     DMA_BIDIRECTIONAL, 0))
+				dma_unmap_sgtable(ion_uncached_dev, &sgt,
+						  DMA_BIDIRECTIONAL, 0);
+			sg_free_table(&sgt);
+		}
+	}
 	return 0;
 }
 
@@ -281,6 +401,9 @@ static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 
 		buf->dev = ion_compat_dev;
 		buf->size = PAGE_ALIGN(data.len);
+		buf->cached = !!(data.flags & ION_FLAG_CACHED);
+		mutex_init(&buf->lock);
+		INIT_LIST_HEAD(&buf->attachments);
 
 		use_system_heap = (data.heap_id_mask == 0) ||
 				  (data.heap_id_mask & (1U << ION_SYSTEM_HEAP_ID));
@@ -407,6 +530,15 @@ static int __init ion_compat_init(void)
 	ion_compat_dev = ion_compat_misc.this_device;
 	dma_coerce_mask_and_coherent(ion_compat_dev, DMA_BIT_MASK(32));
 
+	ion_uncached_dev = root_device_register("ion_uncached");
+	if (IS_ERR(ion_uncached_dev)) {
+		pr_warn("ion_compat: failed to register ion_uncached dev: %ld\n",
+			PTR_ERR(ion_uncached_dev));
+		ion_uncached_dev = NULL;
+	} else {
+		dma_coerce_mask_and_coherent(ion_uncached_dev, DMA_BIT_MASK(64));
+	}
+
 	kgsl_compat_class = class_create("kgsl");
 	if (!IS_ERR(kgsl_compat_class)) {
 		kgsl_compat_dev = device_create(kgsl_compat_class, NULL,
@@ -429,6 +561,8 @@ static void __exit ion_compat_exit(void)
 	}
 	if (!IS_ERR_OR_NULL(kgsl_compat_class))
 		class_destroy(kgsl_compat_class);
+	if (ion_uncached_dev)
+		root_device_unregister(ion_uncached_dev);
 	misc_deregister(&ion_compat_misc);
 }
 
