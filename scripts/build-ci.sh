@@ -143,6 +143,7 @@ if [ "${DTB_ONLY:-0}" != "1" ]; then
     CC="ccache clang" HOSTCC="ccache clang" \
     -j"$(nproc)" Image.gz modules
   cp "$OUT/arch/arm64/boot/Image.gz" "$DIST/Image.gz"
+  [ -f "$OUT/Module.symvers" ] && cp "$OUT/Module.symvers" "$DIST/Module.symvers"
 
   echo "=== Building OnePlus 15 loadable .ko modules (drivers/oplus) ==="
   make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
