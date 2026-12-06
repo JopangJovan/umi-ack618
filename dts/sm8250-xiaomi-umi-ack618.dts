@@ -145,6 +145,11 @@
 		battery-fg@4000 {
 			compatible = "qcom,pm8150b-fg-simple";
 			reg = <0x4000>;
+			ncp-enable-gpios = <&tlmm 152 GPIO_ACTIVE_HIGH>;
+			ncp-pass-enable-gpios = <&tlmm 153 GPIO_ACTIVE_HIGH>;
+			dc-chg-enable-gpios = <&tlmm 82 GPIO_ACTIVE_HIGH>;
+			vbus-disable-gpios = <&tlmm 8 GPIO_ACTIVE_HIGH>;
+			wpc-det-gpios = <&pm8150b_gpios 7 GPIO_ACTIVE_HIGH>;
 		};
 	};
 };

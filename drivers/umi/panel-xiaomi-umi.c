@@ -39,6 +39,7 @@
  *   0x0a PPS              → mipi_dsi_picture_parameter_set()
  */
 
+#include <linux/atomic.h>
 #include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
@@ -47,6 +48,7 @@
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
 #include <linux/uaccess.h>
+#include <linux/workqueue.h>
 
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
@@ -117,6 +119,9 @@ struct mipi_dsi_device *dsi;
 	bool fod_hbm_enabled;
 	bool fod_conn_attr_created;
 	bool seamless_mode_switch;
+	bool bl_delayed;
+	atomic_t bl_frame_done_seen;
+	struct delayed_work bl_delay_work;
 	bool gamma_read_attempted;
 	bool gamma_ready;
 	u8 otp_gamma_c8[135];
@@ -667,6 +672,9 @@ static int umi_panel_prepare(struct drm_panel *panel)
 		return 0;
 	}
 
+	WRITE_ONCE(ctx->bl_delayed, true);
+	atomic_set(&ctx->bl_frame_done_seen, 0);
+
 	dev_info(&ctx->dsi->dev, "prepare %ux%u@%uHz%s%s\n",
 		 ctx->cfg.width, ctx->cfg.height, vrefresh,
 		 ctx->cfg.dsc ? " (DSC)" : "",
@@ -709,6 +717,7 @@ static int umi_panel_prepare(struct drm_panel *panel)
 	return 0;
 
 err_off:
+	WRITE_ONCE(ctx->bl_delayed, false);
 	umi_panel_power_off(ctx);
 	return ret;
 }
@@ -726,14 +735,16 @@ static int umi_panel_enable(struct drm_panel *panel)
 	}
 
 	/*
-	 * ★ 这里**不要**再自己往面板写 bl_min。
-	 *   backlight_enable() 会走 backlight_update_status() -> umi_panel_bl_update()，
-	 *   那里用的是 backlight core 里记住的亮度（首次就是 DT 的 bl-min）。
-	 *   以前这里多写了一次 "set_display_brightness(bl_min)"，结果是
-	 *   熄屏再亮之后把用户设的亮度（比如 400）又按回 1 —— 屏幕看起来是黑的。
+	 * Keep AMOLED emission off (DCS 0x51 = 0x0000 from on_seq) until DPU
+	 * finishes pushing Frame #1 + 1 TE scanout, avoiding uninitialized
+	 * post-reset DDIC GRAM snow on wake; 60ms timer acts as safety fallback.
 	 */
-	if (ctx->bl)
-		backlight_enable(ctx->bl);
+	if (ctx->bl) {
+		if (READ_ONCE(ctx->bl_delayed))
+			schedule_delayed_work(&ctx->bl_delay_work, msecs_to_jiffies(60));
+		else
+			backlight_enable(ctx->bl);
+	}
 
 	return 0;
 }
@@ -751,6 +762,8 @@ static int umi_panel_disable(struct drm_panel *panel)
 	}
 
 	ctx->seamless_mode_switch = false;
+	WRITE_ONCE(ctx->bl_delayed, false);
+	cancel_delayed_work_sync(&ctx->bl_delay_work);
 	if (ctx->bl)
 		backlight_disable(ctx->bl);
 	return 0;
@@ -766,6 +779,8 @@ static int umi_panel_unprepare(struct drm_panel *panel)
 	if (ctx->seamless_mode_switch)
 		return 0;
 
+	WRITE_ONCE(ctx->bl_delayed, false);
+	cancel_delayed_work_sync(&ctx->bl_delay_work);
 	umi_panel_send_seq(ctx, "off-sequence",
 			   ctx->cfg.off_seq, ctx->cfg.off_seq_len);
 	msleep(20);
@@ -822,6 +837,36 @@ void umi_panel_seamless_set_vrefresh(u32 vrefresh)
 }
 EXPORT_SYMBOL_GPL(umi_panel_seamless_set_vrefresh);
 
+static void umi_panel_bl_delay_work(struct work_struct *work)
+{
+	struct umi_panel *ctx = container_of(work, struct umi_panel,
+					     bl_delay_work.work);
+
+	if (!READ_ONCE(ctx->bl_delayed))
+		return;
+	WRITE_ONCE(ctx->bl_delayed, false);
+	if (ctx->bl)
+		backlight_enable(ctx->bl);
+}
+
+void umi_panel_notify_frame_done(void);
+
+void umi_panel_notify_frame_done(void)
+{
+	if (!g_umi_panel || !READ_ONCE(g_umi_panel->bl_delayed))
+		return;
+	if (atomic_xchg(&g_umi_panel->bl_frame_done_seen, 1))
+		return;
+	/*
+	 * Frame #1 has finished transferring into DDIC GRAM. Wait 16ms
+	 * (~1 panel TE scanout) so the DDIC latches the new GRAM frame
+	 * before enabling AMOLED emission.
+	 */
+	mod_delayed_work(system_wq, &g_umi_panel->bl_delay_work,
+			 msecs_to_jiffies(16));
+}
+EXPORT_SYMBOL_GPL(umi_panel_notify_frame_done);
+
 static struct device_attribute dev_attr_fod_ui_ready;
 
 static int umi_panel_get_modes(struct drm_panel *panel,
@@ -874,7 +919,7 @@ static int umi_panel_bl_update(struct backlight_device *bl)
 	u32 max_bl = ctx->cfg.bl_max ?: 0x7ff;
 	u32 raw, level;
 
-	if (ctx->cfg.no_init || ctx->fod_hbm_enabled)
+	if (ctx->cfg.no_init || ctx->fod_hbm_enabled || READ_ONCE(ctx->bl_delayed))
 		return 0;
 
 	raw = backlight_get_brightness(bl);
@@ -1271,6 +1316,7 @@ static int umi_panel_probe(struct mipi_dsi_device *dsi)
 		return -ENOMEM;
 #endif
 	ctx->dsi = dsi;
+	INIT_DELAYED_WORK(&ctx->bl_delay_work, umi_panel_bl_delay_work);
 	mipi_dsi_set_drvdata(dsi, ctx);
 
 	ret = umi_panel_parse_dt(ctx);
@@ -1397,6 +1443,8 @@ static void umi_panel_remove(struct mipi_dsi_device *dsi)
 {
 	struct umi_panel *ctx = mipi_dsi_get_drvdata(dsi);
 
+	WRITE_ONCE(ctx->bl_delayed, false);
+	cancel_delayed_work_sync(&ctx->bl_delay_work);
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
 }
