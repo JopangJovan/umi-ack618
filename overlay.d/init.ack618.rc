@@ -16,6 +16,7 @@ on early-init
     setprop debug.angle.backend vulkan
     setprop persist.bluetooth.a2dp_offload.disabled true
     setprop vendor.usb.use_ffs_mtp 1
+    setprop wifi.direct.interface p2p-dev-wlan0
 
 on post-fs-data
     exec - root root -- /system/bin/sh /debug_ramdisk/ack618-setup.sh

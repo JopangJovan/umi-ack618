@@ -240,6 +240,24 @@ if [ -f /vendor/etc/mixer_paths.xml ]; then
   mount --bind /data/vendor/display/hwc3/mixer_paths.xml /vendor/etc/mixer_paths.xml 2>>"$LOG"
 fi
 
+if [ -f /vendor/etc/wifi/wpa_supplicant_overlay.conf ]; then
+  sed '/^p2p_disabled=/d' /vendor/etc/wifi/wpa_supplicant_overlay.conf > /data/vendor/display/hwc3/wpa_supplicant_overlay.conf
+  printf '\np2p_device_random_mac_addr=0\np2p_interface_random_mac_addr=0\np2p_no_group_iface=0\n' >> /data/vendor/display/hwc3/wpa_supplicant_overlay.conf
+  chmod 0644 /data/vendor/display/hwc3/wpa_supplicant_overlay.conf
+  chcon --reference=/vendor/etc/wifi/wpa_supplicant_overlay.conf /data/vendor/display/hwc3/wpa_supplicant_overlay.conf 2>/dev/null || true
+  mount --bind /data/vendor/display/hwc3/wpa_supplicant_overlay.conf /vendor/etc/wifi/wpa_supplicant_overlay.conf 2>>"$LOG"
+fi
+if [ -f /vendor/etc/wifi/p2p_supplicant_overlay.conf ]; then
+  sed 's/^p2p_no_group_iface=1/p2p_no_group_iface=0/' /vendor/etc/wifi/p2p_supplicant_overlay.conf > /data/vendor/display/hwc3/p2p_supplicant_overlay.conf
+  printf '\np2p_device_random_mac_addr=0\np2p_interface_random_mac_addr=0\n' >> /data/vendor/display/hwc3/p2p_supplicant_overlay.conf
+  chmod 0644 /data/vendor/display/hwc3/p2p_supplicant_overlay.conf
+  chcon --reference=/vendor/etc/wifi/p2p_supplicant_overlay.conf /data/vendor/display/hwc3/p2p_supplicant_overlay.conf 2>/dev/null || true
+  mount --bind /data/vendor/display/hwc3/p2p_supplicant_overlay.conf /vendor/etc/wifi/p2p_supplicant_overlay.conf 2>>"$LOG"
+fi
+if [ -f /data/vendor/wifi/wpa/p2p_supplicant.conf ]; then
+  sed -i 's/^p2p_no_group_iface=1/p2p_no_group_iface=0/; s/^p2p_device_random_mac_addr=1/p2p_device_random_mac_addr=0/; s/^p2p_interface_random_mac_addr=1/p2p_interface_random_mac_addr=0/; /^p2p_device_persistent_mac_addr=/d' /data/vendor/wifi/wpa/p2p_supplicant.conf 2>/dev/null || true
+fi
+
 if [ -f /data/adb/modules/umi_cam_fix/vulkan.adreno_yuvfix.so ]; then
   cp /data/adb/modules/umi_cam_fix/vulkan.adreno_yuvfix.so /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
   chmod 0644 /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
