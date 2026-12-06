@@ -270,12 +270,11 @@ elif [ -f "$MODDIR/files/vulkan.freedreno.so" ]; then
   mount --bind /data/vendor/display/hwc3/vulkan.freedreno.so /vendor/lib64/hw/vulkan.adreno.so 2>>"$LOG"
 fi
 
-# Silence crash-looping vendor HALs that depend on not-yet-ported drivers (sscrpcd, tftp_server, fingerprint & camera HAL now ENABLED!)
+# Silence crash-looping vendor HALs that depend on not-yet-ported drivers (sscrpcd, tftp_server, fingerprint, camera & cit sensor HAL now ENABLED!)
 for bin in /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
            /vendor/bin/feature_enabler_client \
            /vendor/bin/hw/vendor.display.color@1.0-service \
            /vendor/bin/adsprpcd /vendor/bin/cdsprpcd /vendor/bin/qrtr-ns \
-           /vendor/bin/hw/vendor.xiaomi.hardware.citsensorservice@1.1-service \
            /vendor/bin/msm_irqbalance /vendor/bin/pm-service /vendor/bin/pm-proxy \
            /vendor/bin/adpl /vendor/bin/ATFWD-daemon \
            /vendor/bin/fodbridge /vendor/bin/fod-touchcmd; do

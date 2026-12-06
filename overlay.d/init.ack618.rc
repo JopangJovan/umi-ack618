@@ -53,6 +53,12 @@ on property:init.svc.vendor.umi_fod_surface=running
 on property:init.svc.vendor.umi_unlock_hbm_exit=running
     stop vendor.umi_unlock_hbm_exit
 
+on property:init.svc.vendor.dataqti=running
+    stop vendor.dataqti
+
+on property:init.svc.loc_sys_service=running
+    stop loc_sys_service
+
 on property:sys.usb.config=mtp && property:sys.usb.configfs=1
     rm /config/usb_gadget/g1/configs/b.1/f1
     rm /config/usb_gadget/g1/configs/b.1/f2
