@@ -759,7 +759,8 @@
 		vbus-supply = <&pm8150b_vbus>;
 
 		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)
-			     PDO_VAR(5000, 12000, 5000)>;
+			     PDO_FIXED(9000, 3000, 0)
+			     PDO_FIXED(12000, 2500, 0)>;
 	};
 };
 

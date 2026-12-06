@@ -27,6 +27,13 @@
 #define SMB5_CHGR_INHIBIT			6
 #define SMB5_CHGR_DISABLE			7
 #define SMB5_CHGR_FAST_CHARGE_CURRENT_CFG	0x1061	/* 50 mA / LSB */
+#define SMB5_CHGR_CHARGING_ENABLE_CMD		0x1042
+#define SMB5_CHARGING_ENABLE_CMD_BIT		BIT(0)
+
+#define SMB5_DCDC_ICL_MAX_STATUS		0x1106	/* 50 mA / LSB */
+#define SMB5_DCDC_ICL_STATUS			0x1107	/* 50 mA / LSB */
+#define SMB5_DCDC_AICL_ICL_STATUS		0x1108	/* 50 mA / LSB */
+#define SMB5_DCDC_POWER_PATH_STATUS		0x110B
 
 #define SMB5_USBIN_APSD_STATUS			0x1307
 #define SMB5_APSD_DTC_STATUS_DONE_BIT		BIT(0)
@@ -40,26 +47,40 @@
 #define SMB5_USBIN_INT_RT_STS			0x1310
 #define SMB5_USBIN_PLUGIN_RT_STS		BIT(4)
 
+#define SMB5_USBIN_CMD_IL			0x1340
+#define SMB5_USBIN_SUSPEND_BIT			BIT(0)
 #define SMB5_USBIN_CMD_APSD			0x1341
-#define SMB5_CMD_ICL_OVERRIDE_BIT		BIT(1)
 #define SMB5_CMD_APSD_RERUN_BIT			BIT(0)
+#define SMB5_USBIN_CMD_ICL_OVERRIDE		0x1342
+#define SMB5_CMD_ICL_OVERRIDE_BIT		BIT(0)
 
 #define SMB5_USBIN_ADAPTER_ALLOW_CFG		0x1360
-#define SMB5_ADAPTER_ALLOW_5V_9V_12V		0x08
+#define SMB5_ADAPTER_ALLOW_5V_TO_12V		0x0c
 #define SMB5_USBIN_OPTIONS_1_CFG		0x1362
-#define SMB5_HVDCP_EN_BIT			BIT(3)
-#define SMB5_HVDCP_AUTONOMOUS_MODE_EN_BIT	BIT(0)
+#define SMB5_HVDCP_AUTH_ALG_EN_BIT		BIT(6)
+#define SMB5_HVDCP_AUTONOMOUS_MODE_EN_BIT	BIT(5)
+#define SMB5_BC1P2_SRC_DETECT_BIT		BIT(3)
+#define SMB5_HVDCP_EN_BIT			BIT(2)
+#define SMB5_USBIN_OPTIONS_2_CFG		0x1363
+#define SMB5_FLOAT_DIS_CHGING_BIT		BIT(2)
+#define SMB5_SUSPEND_FLOAT_BIT			BIT(1)
 #define SMB5_USBIN_LOAD_CFG			0x1365
 #define SMB5_ICL_OVERRIDE_AFTER_APSD_BIT	BIT(4)
 #define SMB5_USBIN_ICL_OPTIONS			0x1366
+#define SMB5_USB51_MODE_BIT			BIT(1)
 #define SMB5_USBIN_MODE_CHG_BIT			BIT(0)	/* 1 = High-Current mode (>500mA) */
 #define SMB5_USBIN_CURRENT_LIMIT_CFG		0x1370	/* 50 mA / LSB */
 #define SMB5_USBIN_AICL_OPTIONS_CFG		0x1380
 #define SMB5_USBIN_AICL_EN_BIT			BIT(2)
 #define SMB5_USBIN_AICL_RERUN_EN_BIT		BIT(4)
-#define SMB5_MISC_ICL_STATUS			0x1607	/* 50 mA / LSB */
+
+#define SMB5_MISC_WD_CFG			0x1651
+#define SMB5_WD_CFG_DISABLE_MASK		(BIT(7) | BIT(6) | BIT(1))
+#define SMB5_MISC_SNARL_BARK_BITE_WD_CFG	0x1653
 
 #define SMB5_STEP_UA				50000
+#define SMB5_POLL_MS				2000
+#define TCPM_PSY_NAME				"tcpm-source-psy-c440000.spmi:pmic@2:typec@1500"
 
 /* PM8150B Gen4 Fuel Gauge registers (SPMI pmic@2) */
 #define FG_BATT_SOC_MONOTONIC_SOC		0x4009
@@ -72,9 +93,15 @@ struct pm8150b_batt {
 	struct regmap *regmap;
 	struct power_supply *batt_psy;
 	struct power_supply *usb_psy;
+	struct power_supply *tcpm_psy;
 	struct delayed_work poll_work;
 	bool usb_awake;
 	bool last_online;
+	enum power_supply_usb_type last_usb_type;
+	bool last_pd_active;
+	int last_pd_uv;
+	int last_pd_ua;
+	int voltage_max_uv;
 	int icl_ua;
 	int fcc_ua;
 };
@@ -226,42 +253,106 @@ static enum power_supply_usb_type pm8150b_get_usb_type(struct pm8150b_batt *b)
 	return POWER_SUPPLY_USB_TYPE_SDP;
 }
 
+static void pm8150b_query_tcpm(struct pm8150b_batt *b, bool *pd_active,
+			       int *pd_uv, int *pd_ua)
+{
+	union power_supply_propval prop = {};
+	int online = 0, usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+
+	*pd_active = false;
+	*pd_uv = 0;
+	*pd_ua = 0;
+
+	if (!b->tcpm_psy)
+		b->tcpm_psy = power_supply_get_by_name(TCPM_PSY_NAME);
+	if (!b->tcpm_psy)
+		return;
+
+	if (!power_supply_get_property(b->tcpm_psy, POWER_SUPPLY_PROP_ONLINE, &prop))
+		online = prop.intval;
+	if (!online)
+		return;
+
+	if (!power_supply_get_property(b->tcpm_psy, POWER_SUPPLY_PROP_USB_TYPE, &prop))
+		usb_type = prop.intval;
+	if (!power_supply_get_property(b->tcpm_psy, POWER_SUPPLY_PROP_VOLTAGE_NOW, &prop))
+		*pd_uv = prop.intval;
+	if (!power_supply_get_property(b->tcpm_psy, POWER_SUPPLY_PROP_CURRENT_MAX, &prop))
+		*pd_ua = prop.intval;
+
+	if ((usb_type == POWER_SUPPLY_USB_TYPE_PD ||
+	     usb_type == POWER_SUPPLY_USB_TYPE_PD_PPS ||
+	     usb_type == POWER_SUPPLY_USB_TYPE_PD_SPR_AVS ||
+	     usb_type == POWER_SUPPLY_USB_TYPE_PD_PPS_SPR_AVS) &&
+	    *pd_ua > 0)
+		*pd_active = true;
+}
+
 static void pm8150b_configure_charger(struct pm8150b_batt *b)
 {
 	enum power_supply_usb_type usb_type;
-	unsigned int apsd_res = 0, icl_sts = 0;
+	unsigned int apsd_res = 0, icl_sts = 0, aicl_sts = 0;
+	unsigned int chgr_sts = 0, ppath_sts = 0;
+	unsigned int opt1_val;
 	int target_icl_ua, target_fcc_ua;
+	bool pd_active = false;
+	int pd_uv = 0, pd_ua = 0;
 
 	if (!pm8150b_usb_online(b)) {
 		b->icl_ua = 0;
 		b->fcc_ua = 0;
+		b->voltage_max_uv = 5000000;
 		return;
 	}
 
+	pm8150b_query_tcpm(b, &pd_active, &pd_uv, &pd_ua);
 	usb_type = pm8150b_get_usb_type(b);
 	regmap_read(b->regmap, SMB5_USBIN_APSD_RESULT_STATUS, &apsd_res);
 
-	/*
-	 * Enable SMB5 High-Current mode + hardware AICL (so weak cables/ports
-	 * automatically back off safely before VBUS droops) + HVDCP autonomous
-	 * 9V/12V negotiation for Quick Charge wall adapters.
-	 */
-	if (usb_type == POWER_SUPPLY_USB_TYPE_DCP ||
-	    usb_type == POWER_SUPPLY_USB_TYPE_CDP) {
+	/* Ensure USBIN is unsuspended and charging is enabled in HW */
+	regmap_update_bits(b->regmap, SMB5_USBIN_CMD_IL,
+			   SMB5_USBIN_SUSPEND_BIT, 0);
+	regmap_update_bits(b->regmap, SMB5_CHGR_CHARGING_ENABLE_CMD,
+			   SMB5_CHARGING_ENABLE_CMD_BIT,
+			   SMB5_CHARGING_ENABLE_CMD_BIT);
+
+	/* Allow 5V to 12V adapters on USBIN */
+	regmap_write(b->regmap, SMB5_USBIN_ADAPTER_ALLOW_CFG,
+		     SMB5_ADAPTER_ALLOW_5V_TO_12V);
+
+	if (pd_active) {
+		target_icl_ua = clamp(pd_ua, 500000, 3000000);
+		target_fcc_ua = 3000000;
+		b->voltage_max_uv = pd_uv ?: 9000000;
+		/* Disable HVDCP during USB PD while keeping BC1.2 detection */
+		opt1_val = SMB5_BC1P2_SRC_DETECT_BIT;
+	} else if (usb_type == POWER_SUPPLY_USB_TYPE_DCP ||
+		   usb_type == POWER_SUPPLY_USB_TYPE_CDP) {
 		target_icl_ua = 3000000; /* 3.0A max (AICL auto-scales to adapter) */
 		target_fcc_ua = 3000000; /* 3.0A fast charge (safe for 4780mAh) */
+		b->voltage_max_uv = 9000000;
+		opt1_val = SMB5_HVDCP_EN_BIT |
+			   SMB5_HVDCP_AUTONOMOUS_MODE_EN_BIT |
+			   SMB5_BC1P2_SRC_DETECT_BIT;
+	} else if (pd_ua >= 1500000) {
+		/* Non-PD Type-C 1.5A / 3.0A wall adapter */
+		target_icl_ua = clamp(pd_ua, 1500000, 3000000);
+		target_fcc_ua = 3000000;
+		b->voltage_max_uv = 5000000;
+		opt1_val = SMB5_BC1P2_SRC_DETECT_BIT;
 	} else {
 		/* USB SDP (PC host): request 1.0A with AICL safe fallback */
 		target_icl_ua = 1000000;
 		target_fcc_ua = 1500000;
+		b->voltage_max_uv = 5000000;
+		opt1_val = SMB5_BC1P2_SRC_DETECT_BIT;
 	}
 
-	/* Allow 5V/9V/12V adapters and autonomous HVDCP (QC 2.0/3.0) */
-	regmap_write(b->regmap, SMB5_USBIN_ADAPTER_ALLOW_CFG,
-		     SMB5_ADAPTER_ALLOW_5V_9V_12V);
 	regmap_update_bits(b->regmap, SMB5_USBIN_OPTIONS_1_CFG,
-			   SMB5_HVDCP_EN_BIT | SMB5_HVDCP_AUTONOMOUS_MODE_EN_BIT,
-			   SMB5_HVDCP_EN_BIT | SMB5_HVDCP_AUTONOMOUS_MODE_EN_BIT);
+			   SMB5_HVDCP_EN_BIT |
+			   SMB5_HVDCP_AUTONOMOUS_MODE_EN_BIT |
+			   SMB5_BC1P2_SRC_DETECT_BIT,
+			   opt1_val);
 
 	/* Enable hardware AICL so input current never collapses weak adapters */
 	regmap_update_bits(b->regmap, SMB5_USBIN_AICL_OPTIONS_CFG,
@@ -270,7 +361,8 @@ static void pm8150b_configure_charger(struct pm8150b_batt *b)
 
 	/* Switch from USB51 (500mA) to High-Current mode and override APSD ICL */
 	regmap_update_bits(b->regmap, SMB5_USBIN_ICL_OPTIONS,
-			   SMB5_USBIN_MODE_CHG_BIT, SMB5_USBIN_MODE_CHG_BIT);
+			   SMB5_USB51_MODE_BIT | SMB5_USBIN_MODE_CHG_BIT,
+			   SMB5_USBIN_MODE_CHG_BIT);
 	regmap_update_bits(b->regmap, SMB5_USBIN_LOAD_CFG,
 			   SMB5_ICL_OVERRIDE_AFTER_APSD_BIT,
 			   SMB5_ICL_OVERRIDE_AFTER_APSD_BIT);
@@ -278,17 +370,27 @@ static void pm8150b_configure_charger(struct pm8150b_batt *b)
 		     target_icl_ua / SMB5_STEP_UA);
 	regmap_write(b->regmap, SMB5_CHGR_FAST_CHARGE_CURRENT_CFG,
 		     target_fcc_ua / SMB5_STEP_UA);
-	regmap_update_bits(b->regmap, SMB5_USBIN_CMD_APSD,
-			   SMB5_CMD_ICL_OVERRIDE_BIT, SMB5_CMD_ICL_OVERRIDE_BIT);
+	regmap_write(b->regmap, SMB5_USBIN_CMD_ICL_OVERRIDE,
+		     SMB5_CMD_ICL_OVERRIDE_BIT);
 
 	b->icl_ua = target_icl_ua;
 	b->fcc_ua = target_fcc_ua;
+	b->last_usb_type = usb_type;
+	b->last_pd_active = pd_active;
+	b->last_pd_uv = pd_uv;
+	b->last_pd_ua = pd_ua;
 
-	regmap_read(b->regmap, SMB5_MISC_ICL_STATUS, &icl_sts);
+	regmap_read(b->regmap, SMB5_DCDC_ICL_STATUS, &icl_sts);
+	regmap_read(b->regmap, SMB5_DCDC_AICL_ICL_STATUS, &aicl_sts);
+	regmap_read(b->regmap, SMB5_CHGR_BATTERY_CHARGER_STATUS_1, &chgr_sts);
+	regmap_read(b->regmap, SMB5_DCDC_POWER_PATH_STATUS, &ppath_sts);
 	dev_info(b->dev,
-		 "SMB5 charge cfg: usb_type=%d apsd=0x%02x target_icl=%dmA target_fcc=%dmA hw_icl=%dmA\n",
-		 usb_type, apsd_res, target_icl_ua / 1000, target_fcc_ua / 1000,
-		 icl_sts * (SMB5_STEP_UA / 1000));
+		 "SMB5 charge cfg: usb_type=%d pd=%d(%dmV/%dmA) apsd=0x%02x target_icl=%dmA target_fcc=%dmA hw_icl=%dmA aicl=%dmA chgr=0x%02x ppath=0x%02x\n",
+		 usb_type, pd_active, pd_uv / 1000, pd_ua / 1000, apsd_res,
+		 target_icl_ua / 1000, target_fcc_ua / 1000,
+		 icl_sts * (SMB5_STEP_UA / 1000),
+		 aicl_sts * (SMB5_STEP_UA / 1000),
+		 chgr_sts, ppath_sts);
 }
 
 static int pm8150b_usb_get_prop(struct power_supply *psy,
@@ -297,6 +399,8 @@ static int pm8150b_usb_get_prop(struct power_supply *psy,
 {
 	struct pm8150b_batt *b = power_supply_get_drvdata(psy);
 	unsigned int icl_sts = 0;
+	bool pd_active = false;
+	int pd_uv = 0, pd_ua = 0;
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
@@ -304,16 +408,20 @@ static int pm8150b_usb_get_prop(struct power_supply *psy,
 		val->intval = pm8150b_usb_online(b) ? 1 : 0;
 		return 0;
 	case POWER_SUPPLY_PROP_USB_TYPE:
-		val->intval = pm8150b_get_usb_type(b);
+		pm8150b_query_tcpm(b, &pd_active, &pd_uv, &pd_ua);
+		if (pm8150b_usb_online(b) && pd_active)
+			val->intval = POWER_SUPPLY_USB_TYPE_PD;
+		else
+			val->intval = pm8150b_get_usb_type(b);
 		return 0;
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
-		val->intval = 9000000;
+		val->intval = b->voltage_max_uv ?: 9000000;
 		return 0;
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 		val->intval = b->icl_ua ?: 3000000;
 		return 0;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
-		if (!regmap_read(b->regmap, SMB5_MISC_ICL_STATUS, &icl_sts))
+		if (!regmap_read(b->regmap, SMB5_DCDC_ICL_STATUS, &icl_sts))
 			val->intval = icl_sts * SMB5_STEP_UA;
 		else
 			val->intval = b->icl_ua;
@@ -363,7 +471,9 @@ static const struct power_supply_desc pm8150b_usb_desc = {
 	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
 		     BIT(POWER_SUPPLY_USB_TYPE_SDP) |
 		     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
-		     BIT(POWER_SUPPLY_USB_TYPE_DCP),
+		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD) |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD_PPS),
 	.properties = pm8150b_usb_props,
 	.num_properties = ARRAY_SIZE(pm8150b_usb_props),
 	.get_property = pm8150b_usb_get_prop,
@@ -373,10 +483,33 @@ static void pm8150b_update_usb_wakeup(struct pm8150b_batt *b)
 {
 	bool online = pm8150b_usb_online(b);
 
-	if (online != b->last_online) {
-		b->last_online = online;
-		if (online)
+	if (online) {
+		enum power_supply_usb_type usb_type = pm8150b_get_usb_type(b);
+		bool pd_active = false;
+		int pd_uv = 0, pd_ua = 0;
+		unsigned int icl_sts = 0;
+
+		pm8150b_query_tcpm(b, &pd_active, &pd_uv, &pd_ua);
+		regmap_read(b->regmap, SMB5_DCDC_ICL_STATUS, &icl_sts);
+
+		if (!b->last_online ||
+		    usb_type != b->last_usb_type ||
+		    pd_active != b->last_pd_active ||
+		    pd_uv != b->last_pd_uv ||
+		    pd_ua != b->last_pd_ua ||
+		    icl_sts == 0) {
 			pm8150b_configure_charger(b);
+		}
+		b->last_online = true;
+	} else if (b->last_online) {
+		b->last_online = false;
+		b->last_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+		b->last_pd_active = false;
+		b->last_pd_uv = 0;
+		b->last_pd_ua = 0;
+		b->icl_ua = 0;
+		b->fcc_ua = 0;
+		b->voltage_max_uv = 5000000;
 	}
 
 	if (online && !b->usb_awake) {
@@ -396,7 +529,7 @@ static void pm8150b_poll_work(struct work_struct *work)
 	pm8150b_update_usb_wakeup(b);
 	power_supply_changed(b->batt_psy);
 	power_supply_changed(b->usb_psy);
-	schedule_delayed_work(&b->poll_work, msecs_to_jiffies(5000));
+	schedule_delayed_work(&b->poll_work, msecs_to_jiffies(SMB5_POLL_MS));
 }
 
 static int pm8150b_batt_probe(struct platform_device *pdev)
@@ -411,9 +544,20 @@ static int pm8150b_batt_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	b->dev = &pdev->dev;
+	b->voltage_max_uv = 5000000;
 	b->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!b->regmap)
 		return dev_err_probe(&pdev->dev, -ENODEV, "no parent SPMI regmap\n");
+
+	/* Disable SMB5 watchdog, unsuspend float chargers, and enable charging */
+	regmap_write(b->regmap, SMB5_MISC_SNARL_BARK_BITE_WD_CFG, 0);
+	regmap_update_bits(b->regmap, SMB5_MISC_WD_CFG,
+			   SMB5_WD_CFG_DISABLE_MASK, 0);
+	regmap_update_bits(b->regmap, SMB5_USBIN_OPTIONS_2_CFG,
+			   SMB5_FLOAT_DIS_CHGING_BIT | SMB5_SUSPEND_FLOAT_BIT, 0);
+	regmap_update_bits(b->regmap, SMB5_CHGR_CHARGING_ENABLE_CMD,
+			   SMB5_CHARGING_ENABLE_CMD_BIT,
+			   SMB5_CHARGING_ENABLE_CMD_BIT);
 
 	platform_set_drvdata(pdev, b);
 	psy_cfg.drv_data = b;
@@ -442,7 +586,7 @@ static int pm8150b_batt_probe(struct platform_device *pdev)
 	pm8150b_update_usb_wakeup(b);
 
 	INIT_DELAYED_WORK(&b->poll_work, pm8150b_poll_work);
-	schedule_delayed_work(&b->poll_work, msecs_to_jiffies(5000));
+	schedule_delayed_work(&b->poll_work, msecs_to_jiffies(SMB5_POLL_MS));
 	return 0;
 }
 
@@ -451,6 +595,10 @@ static void pm8150b_batt_remove(struct platform_device *pdev)
 	struct pm8150b_batt *b = platform_get_drvdata(pdev);
 
 	cancel_delayed_work_sync(&b->poll_work);
+	if (b->tcpm_psy) {
+		power_supply_put(b->tcpm_psy);
+		b->tcpm_psy = NULL;
+	}
 	if (b->usb_awake) {
 		pm_relax(b->dev);
 		b->usb_awake = false;
