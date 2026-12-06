@@ -28,7 +28,11 @@ grep -q "panel-huaxing-nt36672c.o" "$SRC/drivers/gpu/drm/panel/Makefile" || \
   echo 'obj-$(CONFIG_DRM_MIPI_DSI) += panel-huaxing-nt36672c.o' >> "$SRC/drivers/gpu/drm/panel/Makefile"
 
 echo "=== Installing surya Android DTS (/soc + dwc3@a600000 + QSEECOM + simpledrm + ramoops) ==="
-cp "$DTS_DIR/sm7150.dtsi" "$DTS_DIR/sm7150-android-soc.dtsi"
+echo "ACK 6.18 7150 files:"
+ls "$DTS_DIR"/*7150* "$DTS_DIR"/*6150* "$SRC/drivers/clk/qcom"/*7150* "$SRC/drivers/pinctrl/qcom"/*7150* "$SRC/drivers/interconnect/qcom"/*7150* 2>/dev/null || true
+cp "$REPO_ROOT/dts/sm7150.dtsi" "$DTS_DIR/sm7150-android-soc.dtsi"
+[ -f "$DTS_DIR/pm6150.dtsi" ] || cp "$REPO_ROOT/dts/pm6150.dtsi" "$DTS_DIR/"
+[ -f "$DTS_DIR/pm6150l.dtsi" ] || cp "$REPO_ROOT/dts/pm6150l.dtsi" "$DTS_DIR/"
 sed -i 's/^	soc: soc@0 {/	soc: soc {/' "$DTS_DIR/sm7150-android-soc.dtsi"
 sed -i 's/usb_1_dwc3: usb@a600000 {/usb_1_dwc3: dwc3@a600000 {/' "$DTS_DIR/sm7150-android-soc.dtsi"
 cp "$REPO_ROOT/dts/surya-dtbo-stubs.dtsi" "$DTS_DIR/"
