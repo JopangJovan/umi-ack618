@@ -162,7 +162,6 @@ static void should_shrink_async(void *data, gfp_t gfp_mask, int nid,
 		*bypass = wakeup_shrink_slabd(gfp_mask, nid, memcg, priority);
 	}
 }
-EXPORT_SYMBOL_GPL(should_shrink_async);
 
 static int register_shrink_async_vendor_hooks(void)
 {
