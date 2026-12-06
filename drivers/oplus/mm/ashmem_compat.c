@@ -130,22 +130,27 @@ static int ashmem_release(struct inode *inode, struct file *file)
 static ssize_t ashmem_read_iter(struct kiocb *iocb, struct iov_iter *iter)
 {
 	struct ashmem_area *asma = iocb->ki_filp->private_data;
-	int ret = 0;
+	struct file *vmfile = NULL;
+	ssize_t ret = 0;
 
 	mutex_lock(&ashmem_mutex);
-	if (!asma->file)
-		goto out_unlock;
-	if (!iov_iter_count(iter))
-		goto out_unlock;
-	ret = vfs_iter_read(asma->file, iter, &iocb->ki_pos, 0);
-out_unlock:
+	if (!asma->file || !iov_iter_count(iter)) {
+		mutex_unlock(&ashmem_mutex);
+		return 0;
+	}
+	vmfile = get_file(asma->file);
 	mutex_unlock(&ashmem_mutex);
+
+	/* Unlock ashmem_mutex before vfs_iter_read to avoid ashmem_mutex <-> mmap_lock deadlock. */
+	ret = vfs_iter_read(vmfile, iter, &iocb->ki_pos, 0);
+	fput(vmfile);
 	return ret;
 }
 
 static loff_t ashmem_llseek(struct file *file, loff_t offset, int origin)
 {
 	struct ashmem_area *asma = file->private_data;
+	struct file *vmfile = NULL;
 	loff_t ret;
 
 	mutex_lock(&ashmem_mutex);
@@ -153,11 +158,13 @@ static loff_t ashmem_llseek(struct file *file, loff_t offset, int origin)
 		mutex_unlock(&ashmem_mutex);
 		return -EINVAL;
 	}
-	ret = vfs_llseek(asma->file, offset, origin);
-	if (ret >= 0)
-		file->f_pos = asma->file->f_pos;
+	vmfile = get_file(asma->file);
 	mutex_unlock(&ashmem_mutex);
 
+	ret = vfs_llseek(vmfile, offset, origin);
+	if (ret >= 0)
+		file->f_pos = vmfile->f_pos;
+	fput(vmfile);
 	return ret;
 }
 
