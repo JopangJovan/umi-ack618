@@ -150,7 +150,7 @@ if [ "${DTB_ONLY:-0}" != "1" ]; then
     CC="ccache clang" HOSTCC="ccache clang" \
     M="$REPO_ROOT/drivers/oplus" -j"$(nproc)" modules
   mkdir -p "$DIST/modules"
-  cp "$REPO_ROOT/drivers/oplus"/*.ko "$DIST/modules/"
+  find "$REPO_ROOT/drivers/oplus" -name '*.ko' -exec cp {} "$DIST/modules/" \;
   ls -lh "$DIST/modules"
 fi
 

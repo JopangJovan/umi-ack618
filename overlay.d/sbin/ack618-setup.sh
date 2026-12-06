@@ -10,6 +10,7 @@ echo "=== ack618-setup on $(uname -r) ===" > "$LOG"
 /debug_ramdisk/resetprop ro.product.vendor.device umi 2>>"$LOG"
 /debug_ramdisk/resetprop ro.product.vendor.name umi 2>>"$LOG"
 /debug_ramdisk/resetprop ro.vendor.qspm.enable false 2>>"$LOG"
+/debug_ramdisk/resetprop sys.use_memfd false 2>>"$LOG"
 /debug_ramdisk/resetprop persist.vendor.radio.hw_mbn_update 0 2>>"$LOG"
 /debug_ramdisk/resetprop persist.vendor.radio.sw_mbn_update 0 2>>"$LOG"
 /debug_ramdisk/resetprop persist.radio.modem_mbn_check 0 2>>"$LOG"
@@ -288,18 +289,51 @@ for bin in /vendor/bin/hw/android.hardware.thermal@2.0-service.qti \
   fi
 done
 
-# Load OnePlus 15 performance & HANS freezer .ko modules (if present in /data/adb/modules/umi_oplus_ko or /vendor/lib/modules)
+# Load ashmem compat + OnePlus 15 CPU, MM, stability, devinfo, network, & HANS .ko modules
 for ko in \
+    ashmem_compat.ko \
     oplus_proactive_compact.ko \
+    oplus_bsp_mm_osvelte.ko \
+    oplus_bsp_sched_assist.ko \
+    oplus_freq_qos_arbiter.ko \
+    oplus_bsp_waker_identify.ko \
+    horae_shell_temp.ko \
+    oplus_devinfo.ko \
     oplus_kswapd_opt.ko \
     oplus_mglru_opt.ko \
     oplus_dynamic_readahead.ko \
     oplus_kshrink_slabd.ko \
     oplus_pcppages_opt.ko \
     oplus_sigkill_diagnosis.ko \
+    oplus_bsp_file_read_record.ko \
+    oplus_bsp_dump_tasks_mem.ko \
+    oplus_bsp_look_around.ko \
+    oplus_bsp_zram_opt.ko \
+    oplus_bsp_uxmem_opt.ko \
+    oplus_bsp_frame_boost.ko \
+    oplus_bsp_afs_config.ko \
+    oplus_freqqos_monitor.ko \
+    oplus_bsp_task_cpustats.ko \
+    oplus_bsp_omrg.ko \
+    oplus_bsp_smart_freq.ko \
+    oplus_bsp_task_sched.ko \
+    oplus_bsp_atd.ko \
+    oplus_bsp_freq_tune_policy.ko \
     oplus_procs_load.ko \
     oplus_freeze_process_hook.ko \
-    oplus_hans.ko; do
+    oplus_hans.ko \
+    oplus_sys_stability_helper.ko \
+    oplus_game_first.ko \
+    oplus_network_app_monitor.ko \
+    oplus_network_data_module.ko \
+    oplus_network_dns_hook.ko \
+    oplus_network_linkpower_module.ko \
+    oplus_network_qr_scan.ko \
+    oplus_network_score.ko \
+    oplus_network_stats_calc.ko \
+    oplus_network_tuning.ko \
+    oplus_network_vnet.ko \
+    oplus_socket_stats_report.ko; do
   for dir in /data/adb/modules/umi_oplus_ko /vendor/lib/modules; do
     if [ -f "$dir/$ko" ]; then
       insmod "$dir/$ko" >>"$LOG" 2>&1 && echo "loaded $dir/$ko" >>"$LOG"
@@ -307,6 +341,7 @@ for ko in \
     fi
   done
 done
+chmod 0666 /dev/ashmem 2>/dev/null || true
 
 # Performance tuning: MGLRU, uclamp, GPU 10ms devfreq polling, UFS 3.0 direct dispatch, VM
 echo y > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true

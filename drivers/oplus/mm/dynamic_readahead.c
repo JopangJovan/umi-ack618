@@ -36,7 +36,7 @@
 #include <linux/page_ref.h>
 #include <linux/mmzone.h>
 #include <linux/sched/rt.h>
-#include "../../mm/internal.h"
+#include "mm/internal.h"
 
 
 static unsigned long long high_wm = 0;

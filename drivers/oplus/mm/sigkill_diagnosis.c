@@ -19,6 +19,7 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <trace/hooks/signal.h>
+#include "oplus_mm_proc.h"
 
 #define SIGKILL_RECORD_SIZE 20
 #define SYSTEM_UID 1000
@@ -141,8 +142,6 @@ static void record_sigkill_reason(void *unused, int sig, struct task_struct *cur
 
 static int __init sigkill_diagnosis_init(void)
 {
-	struct proc_dir_entry *root_dir_entry;
-
 	g_sigkill_records = kzalloc(sizeof(*g_sigkill_records), GFP_KERNEL);
 	if (g_sigkill_records == NULL) {
 		pr_err("kzalloc failed, no memory!\n");
@@ -150,10 +149,9 @@ static int __init sigkill_diagnosis_init(void)
 	}
 	spin_lock_init(&g_sigkill_records->lock);
 
-	root_dir_entry = proc_mkdir("oplus_mem", NULL);
-	g_sigkill_reason_entry = proc_create((root_dir_entry ?
-		"sigkill_reason" : "oplus_mem/sigkill_reason"),
-		0444, root_dir_entry, &proc_sigkill_reason_ops);
+	oplus_ensure_proc_mem_dir();
+	g_sigkill_reason_entry = proc_create("oplus_mem/sigkill_reason",
+		0444, NULL, &proc_sigkill_reason_ops);
 	if (g_sigkill_reason_entry == NULL) {
 		pr_err("proc_create failed, no memory!\n");
 		kfree(g_sigkill_records);

@@ -42,7 +42,8 @@
 #include <linux/jump_label.h>
 
 #include "mglru_opt.h"
-#include "../../mm/internal.h"
+#include "oplus_mm_proc.h"
+#include "mm/internal.h"
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_MM_OSVELTE)
 #include "../mm_osvelte/mm-config.h"
 #endif /* CONFIG_OPLUS_FEATURE_MM_OSVELTE */
@@ -289,10 +290,9 @@ static int __init mglru_opt_init(void)
 	GET_SYMBOL(kallsyms_lookup_name);
 
 	/*Create debug entry*/
-	struct proc_dir_entry *root_dir_entry = proc_mkdir("oplus_mem", NULL);
-	proc_create_single((root_dir_entry ?
-				"mglru_opt_debug" : "oplus_mem/mglru_opt_debug"),
-				0400, root_dir_entry, mglru_proc_stat_show);
+	oplus_ensure_proc_mem_dir();
+	proc_create_single("oplus_mem/mglru_opt_debug",
+				0400, NULL, mglru_proc_stat_show);
 
 	ret = get_all_symbol();
 	if (ret != 0)
