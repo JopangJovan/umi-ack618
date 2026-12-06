@@ -10,3 +10,5 @@ build-phase1.sh
 *.gz
 *.log
 .DS_Store
+
+dts/ref/

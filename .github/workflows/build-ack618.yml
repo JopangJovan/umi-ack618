@@ -1,4 +1,4 @@
-name: Build ACK 6.18 for Xiaomi Mi 10 (umi)
+name: Build ACK 6.18 for Xiaomi POCO X3 NFC (surya)
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - name: Checkout umi-ack618
+      - name: Checkout surya-ack618
         uses: actions/checkout@v4
 
       - name: Install build dependencies
@@ -33,10 +33,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-ack618-v2-${{ hashFiles('umi-ack618.fragment') }}-${{ github.sha }}
+          key: ccache-surya-ack618-v1-${{ hashFiles('surya-ack618.fragment') }}-${{ github.sha }}
           restore-keys: |
-            ccache-ack618-v2-${{ hashFiles('umi-ack618.fragment') }}-
-            ccache-ack618-v2-
+            ccache-surya-ack618-v1-${{ hashFiles('surya-ack618.fragment') }}-
+            ccache-surya-ack618-v1-
             ccache-ack618-
 
       - name: Cache ACK 6.18 source tree
@@ -55,20 +55,20 @@ jobs:
             https://android.googlesource.com/kernel/common "$RUNNER_TEMP/ack-6.18"
           git -C "$RUNNER_TEMP/ack-6.18" --no-pager log -1 --oneline
 
-      - name: Build ACK 6.18 Image.gz and umi DTBs
+      - name: Build ACK 6.18 Image.gz and surya DTB
         env:
           SRC: ${{ runner.temp }}/ack-6.18
-          OUT: ${{ runner.temp }}/out-umi
+          OUT: ${{ runner.temp }}/out-surya
           DTB_ONLY: ${{ inputs.dtb_only == true && '1' || '0' }}
           KBUILD_BUILD_TIMESTAMP: "Thu Jan 01 00:00:00 UTC 1970"
           KBUILD_BUILD_USER: "ci"
-          KBUILD_BUILD_HOST: "umi"
+          KBUILD_BUILD_HOST: "surya"
         run: bash scripts/build-ci.sh
 
       - name: Upload kernel & DTB artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: umi-ack618-${{ github.run_number }}
+          name: surya-ack618-${{ github.run_number }}
           path: |
             dist/*
           retention-days: 14
