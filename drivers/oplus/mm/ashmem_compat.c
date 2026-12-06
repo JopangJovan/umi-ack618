@@ -44,6 +44,12 @@ struct ashmem_pin {
 #define ASHMEM_PURGE_ALL_CACHES	_IO(__ASHMEMIOC, 10)
 #define ASHMEM_GET_FILE_ID	_IOR(__ASHMEMIOC, 11, unsigned long)
 
+#ifdef CONFIG_COMPAT
+#define COMPAT_ASHMEM_SET_SIZE		_IOW(__ASHMEMIOC, 3, compat_size_t)
+#define COMPAT_ASHMEM_SET_PROT_MASK	_IOW(__ASHMEMIOC, 5, compat_ulong_t)
+#define COMPAT_ASHMEM_GET_FILE_ID	_IOR(__ASHMEMIOC, 11, compat_ulong_t)
+#endif
+
 #define ASHMEM_NAME_PREFIX	"dev/ashmem/"
 #define ASHMEM_NAME_PREFIX_LEN	(sizeof(ASHMEM_NAME_PREFIX) - 1)
 #define ASHMEM_FULL_NAME_LEN	(ASHMEM_NAME_LEN + ASHMEM_NAME_PREFIX_LEN)
@@ -405,6 +411,35 @@ static long ashmem_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	return ret;
 }
 
+#ifdef CONFIG_COMPAT
+static long ashmem_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	struct ashmem_area *asma = file->private_data;
+
+	switch (cmd) {
+	case COMPAT_ASHMEM_SET_SIZE:
+		return ashmem_ioctl(file, ASHMEM_SET_SIZE, (unsigned long)(u32)arg);
+	case COMPAT_ASHMEM_SET_PROT_MASK:
+		return ashmem_ioctl(file, ASHMEM_SET_PROT_MASK, (unsigned long)(u32)arg);
+	case COMPAT_ASHMEM_GET_FILE_ID:
+		if (!asma->file)
+			return -EINVAL;
+		else {
+			compat_ulong_t id = (compat_ulong_t)file_inode(asma->file)->i_ino;
+			return put_user(id, (compat_ulong_t __user *)compat_ptr(arg));
+		}
+	case ASHMEM_SET_NAME:
+	case ASHMEM_GET_NAME:
+	case ASHMEM_PIN:
+	case ASHMEM_UNPIN:
+	case ASHMEM_GET_PIN_STATUS:
+		return ashmem_ioctl(file, cmd, (unsigned long)compat_ptr(arg));
+	default:
+		return ashmem_ioctl(file, cmd, arg);
+	}
+}
+#endif
+
 static const struct file_operations ashmem_fops = {
 	.owner		= THIS_MODULE,
 	.open		= ashmem_open,
@@ -413,7 +448,11 @@ static const struct file_operations ashmem_fops = {
 	.llseek		= ashmem_llseek,
 	.mmap		= ashmem_mmap,
 	.unlocked_ioctl	= ashmem_ioctl,
+#ifdef CONFIG_COMPAT
+	.compat_ioctl	= ashmem_compat_ioctl,
+#else
 	.compat_ioctl	= compat_ptr_ioctl,
+#endif
 };
 
 static struct miscdevice ashmem_misc = {
