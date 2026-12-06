@@ -26,6 +26,7 @@ python3 "$REPO_ROOT/scripts/gpi-sm8250-ee-offset.py" "$SRC/drivers/dma/qcom/gpi.
 python3 "$REPO_ROOT/scripts/patch-dsi-debug.py" "$SRC/drivers/gpu/drm/msm/dsi/dsi_host.c"
 python3 "$REPO_ROOT/scripts/patch-dsi-seamless.py" "$SRC/drivers/gpu/drm/msm/dsi/dsi_manager.c"
 python3 "$REPO_ROOT/scripts/patch-dpu-fastset.py" "$SRC/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c"
+python3 "$REPO_ROOT/scripts/patch-dpu-cursor.py" "$SRC/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c"
 python3 "$REPO_ROOT/scripts/patch-simpledrm-abgr.py" "$SRC"
 python3 - "$SRC/drivers/soc/qcom/ubwc_config.c" << 'PYEOF'
 import sys

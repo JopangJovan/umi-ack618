@@ -9,6 +9,7 @@
  * health HAL, plus OTG/wireless VBUS path GPIO routing.
  */
 #include <linux/gpio/consumer.h>
+#include <linux/jiffies.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -118,6 +119,9 @@ struct pm8150b_batt {
 	int voltage_max_uv;
 	int icl_ua;
 	int fcc_ua;
+	int last_soc;
+	int last_chg_status;
+	unsigned long last_batt_notify;
 };
 
 static int pm8150b_read_u16(struct regmap *rm, unsigned int reg, u16 *out)
@@ -188,6 +192,19 @@ static int pm8150b_batt_get_status(struct pm8150b_batt *b)
 	}
 }
 
+static int pm8150b_read_soc(struct pm8150b_batt *b, int *soc_out)
+{
+	unsigned int u8val = 0;
+	int ret, pct;
+
+	ret = regmap_read(b->regmap, FG_BATT_SOC_MONOTONIC_SOC, &u8val);
+	if (ret)
+		return ret;
+	pct = DIV_ROUND_CLOSEST(u8val * 100, 255);
+	*soc_out = min(pct, 100);
+	return 0;
+}
+
 static int pm8150b_batt_get_prop(struct power_supply *psy,
 				 enum power_supply_property psp,
 				 union power_supply_propval *val)
@@ -211,13 +228,7 @@ static int pm8150b_batt_get_prop(struct power_supply *psy,
 		val->intval = POWER_SUPPLY_TECHNOLOGY_LIPO;
 		return 0;
 	case POWER_SUPPLY_PROP_CAPACITY:
-		ret = regmap_read(b->regmap, FG_BATT_SOC_MONOTONIC_SOC, &u8val);
-		if (ret)
-			return ret;
-		val->intval = DIV_ROUND_CLOSEST(u8val * 100, 255);
-		if (val->intval > 100)
-			val->intval = 100;
-		return 0;
+		return pm8150b_read_soc(b, &val->intval);
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		ret = pm8150b_read_u16(b->regmap, FG_BATT_INFO_VBATT_LSB, &u16val);
 		if (ret)
@@ -560,14 +571,18 @@ static const struct power_supply_desc pm8150b_wls_desc = {
 	.get_property = pm8150b_wls_get_prop,
 };
 
-static void pm8150b_update_usb_wakeup(struct pm8150b_batt *b)
+static void pm8150b_update_usb_wakeup(struct pm8150b_batt *b,
+				      bool *usb_changed, bool *wls_changed)
 {
 	bool otg_active = pm8150b_otg_active(b);
 	bool wls_online = pm8150b_wls_online(b);
 	bool usbin = pm8150b_usbin_present(b);
 	bool chg_online = usbin && !otg_active;
+	bool prev_online = b->last_online;
+	bool prev_wls_online = b->last_wls_online;
 	bool path_changed = (otg_active != b->last_otg_active ||
-			     wls_online != b->last_wls_online);
+			     wls_online != prev_wls_online);
+	bool reconfigured = false;
 
 	if (path_changed) {
 		int dc_chg = (otg_active || wls_online) ? 1 : 0;
@@ -598,7 +613,7 @@ static void pm8150b_update_usb_wakeup(struct pm8150b_batt *b)
 		pm8150b_query_tcpm(b, &pd_active, &pd_uv, &pd_ua);
 		regmap_read(b->regmap, SMB5_DCDC_ICL_STATUS, &icl_sts);
 
-		if (!b->last_online || path_changed ||
+		if (!prev_online || path_changed ||
 		    (!wls_online &&
 		     (usb_type != b->last_usb_type ||
 		      pd_active != b->last_pd_active ||
@@ -606,9 +621,10 @@ static void pm8150b_update_usb_wakeup(struct pm8150b_batt *b)
 		      pd_ua != b->last_pd_ua)) ||
 		    icl_sts == 0) {
 			pm8150b_configure_charger(b);
+			reconfigured = true;
 		}
 		b->last_online = true;
-	} else if (b->last_online) {
+	} else if (prev_online) {
 		b->last_online = false;
 		b->last_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 		b->last_pd_active = false;
@@ -626,17 +642,36 @@ static void pm8150b_update_usb_wakeup(struct pm8150b_batt *b)
 		pm_relax(b->dev);
 		b->usb_awake = false;
 	}
+
+	if (wls_changed)
+		*wls_changed = (wls_online != prev_wls_online);
+	if (usb_changed)
+		*usb_changed = path_changed || (chg_online != prev_online) || reconfigured;
 }
 
 static void pm8150b_poll_work(struct work_struct *work)
 {
 	struct pm8150b_batt *b = container_of(work, struct pm8150b_batt,
 					      poll_work.work);
+	bool usb_changed = false, wls_changed = false;
+	int soc = b->last_soc;
+	int status = pm8150b_batt_get_status(b);
 
-	pm8150b_update_usb_wakeup(b);
-	power_supply_changed(b->batt_psy);
-	power_supply_changed(b->usb_psy);
-	power_supply_changed(b->wls_psy);
+	pm8150b_update_usb_wakeup(b, &usb_changed, &wls_changed);
+	pm8150b_read_soc(b, &soc);
+
+	if (usb_changed)
+		power_supply_changed(b->usb_psy);
+	if (wls_changed)
+		power_supply_changed(b->wls_psy);
+	if (usb_changed || wls_changed ||
+	    soc != b->last_soc || status != b->last_chg_status ||
+	    time_after_eq(jiffies, b->last_batt_notify + 60 * HZ)) {
+		b->last_soc = soc;
+		b->last_chg_status = status;
+		b->last_batt_notify = jiffies;
+		power_supply_changed(b->batt_psy);
+	}
 	schedule_delayed_work(&b->poll_work, msecs_to_jiffies(SMB5_POLL_MS));
 }
 
@@ -653,6 +688,9 @@ static int pm8150b_batt_probe(struct platform_device *pdev)
 
 	b->dev = &pdev->dev;
 	b->voltage_max_uv = 5000000;
+	b->last_soc = -1;
+	b->last_chg_status = -1;
+	b->last_batt_notify = jiffies;
 	b->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!b->regmap)
 		return dev_err_probe(&pdev->dev, -ENODEV, "no parent SPMI regmap\n");
@@ -729,7 +767,9 @@ static int pm8150b_batt_probe(struct platform_device *pdev)
 		 pm8150b_usb_online(b), pm8150b_wls_online(b));
 
 	device_init_wakeup(&pdev->dev, true);
-	pm8150b_update_usb_wakeup(b);
+	pm8150b_update_usb_wakeup(b, NULL, NULL);
+	pm8150b_read_soc(b, &b->last_soc);
+	b->last_chg_status = pm8150b_batt_get_status(b);
 
 	INIT_DELAYED_WORK(&b->poll_work, pm8150b_poll_work);
 	schedule_delayed_work(&b->poll_work, msecs_to_jiffies(SMB5_POLL_MS));
