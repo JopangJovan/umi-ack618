@@ -9,7 +9,8 @@ on early-init
     setprop sys.use_memfd true
     setprop vendor.gralloc.disable_ubwc 1
     setprop debug.gralloc.gfx_ubwc_disable 1
-    setprop debug.renderengine.backend skiavkthreaded
+    export TU_DEBUG noubwc
+    setprop debug.renderengine.backend skiavk
     setprop debug.hwui.renderer skiavk
     setprop persist.graphics.egl angle
     setprop debug.angle.backend vulkan
