@@ -810,6 +810,18 @@ static int umi_panel_add_mode(struct umi_panel *ctx,
 }
 
 static struct umi_panel *g_umi_panel;
+
+void umi_panel_seamless_set_vrefresh(u32 vrefresh);
+
+void umi_panel_seamless_set_vrefresh(u32 vrefresh)
+{
+	if (!g_umi_panel || (vrefresh != 60 && vrefresh != 90))
+		return;
+	dev_info(&g_umi_panel->dsi->dev, "fastset refresh rate -> %uHz\n", vrefresh);
+	umi_panel_apply_refresh_rate(g_umi_panel, vrefresh);
+}
+EXPORT_SYMBOL_GPL(umi_panel_seamless_set_vrefresh);
+
 static struct device_attribute dev_attr_fod_ui_ready;
 
 static int umi_panel_get_modes(struct drm_panel *panel,
