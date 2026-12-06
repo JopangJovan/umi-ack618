@@ -299,8 +299,6 @@ for ko in \
     oplus_sigkill_diagnosis.ko \
     oplus_procs_load.ko \
     oplus_freeze_process_hook.ko \
-    oplus_standby_netlink.ko \
-    oplus_game_first.ko \
     oplus_hans.ko; do
   for dir in /data/adb/modules/umi_oplus_ko /vendor/lib/modules; do
     if [ -f "$dir/$ko" ]; then
