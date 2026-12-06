@@ -117,6 +117,15 @@ struct mipi_dsi_device *dsi;
 	bool fod_hbm_enabled;
 	bool fod_conn_attr_created;
 	bool seamless_mode_switch;
+	bool gamma_read_attempted;
+	bool gamma_ready;
+	u8 otp_gamma_c8[135];
+	u8 otp_gamma_c9[180];
+	u8 otp_gamma_b3[45];
+	u8 flash_gamma_c8[135];
+	u8 flash_gamma_c9[180];
+	u8 flash_gamma_b3[45];
+	u8 gamma_tx_buf[184];
 	struct umi_panel_cfg cfg;
 };
 
@@ -400,6 +409,155 @@ static bool umi_panel_is_seamless_modeset(struct umi_panel *ctx)
 	return crtc->state->active && crtc->state->mode_changed;
 }
 
+static int umi_panel_read_gamma_calibration(struct umi_panel *ctx)
+{
+	static const u8 key_unlock[] = { 0xf0, 0x5a, 0x5a };
+	static const u8 key_lock[] = { 0xf0, 0xa5, 0xa5 };
+	static const u8 flash_f1[] = { 0xf1, 0xf1, 0xa2 };
+	static const u8 flash_p1[] = { 0xc1, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00,
+				       0x00, 0x00, 0x00, 0x00, 0x00, 0x05 };
+	static const u8 flash_c0[] = { 0xc0, 0x03 };
+	static const u8 flash_p2[] = { 0xc1, 0x00, 0x00, 0x00, 0x01, 0x40, 0x02,
+				       0x00, 0x00, 0x00, 0x00, 0x10 };
+	static const u8 flash_p3[] = { 0xc1, 0x00, 0x00, 0x00, 0x6b, 0x00, 0x00,
+				       0x00, 0x0a, 0x00, 0x00, 0x00, 0x05, 0x01 };
+	static const u8 flash_b0_7[] = { 0xb0, 0x07 };
+	static const u8 flash_b0_b[] = { 0xb0, 0x0b };
+	unsigned long saved_flags;
+	u8 b3_buf[47];
+	u8 c1_addr[4] = { 0xc1, 0x07, 0x00, 0x00 };
+	u8 fb_buf[2];
+	int ret, i, retry;
+
+	if (ctx->gamma_read_attempted)
+		return 0;
+	ctx->gamma_read_attempted = true;
+
+	saved_flags = ctx->dsi->mode_flags;
+	ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+
+	/* Read 60Hz factory OTP gamma (0xC8: 135B, 0xC9: 180B, 0xB3+2: 45B) */
+	ret = mipi_dsi_dcs_write_buffer(ctx->dsi, key_unlock, sizeof(key_unlock));
+	if (ret < 0)
+		goto err_otp;
+	ret = mipi_dsi_dcs_read(ctx->dsi, 0xc8, ctx->otp_gamma_c8,
+				sizeof(ctx->otp_gamma_c8));
+	if (ret < (int)sizeof(ctx->otp_gamma_c8))
+		goto err_otp;
+	ret = mipi_dsi_dcs_read(ctx->dsi, 0xc9, ctx->otp_gamma_c9,
+				sizeof(ctx->otp_gamma_c9));
+	if (ret < (int)sizeof(ctx->otp_gamma_c9))
+		goto err_otp;
+	ret = mipi_dsi_dcs_read(ctx->dsi, 0xb3, b3_buf, sizeof(b3_buf));
+	if (ret < (int)sizeof(b3_buf))
+		goto err_otp;
+	memcpy(ctx->otp_gamma_b3, &b3_buf[2], sizeof(ctx->otp_gamma_b3));
+	mipi_dsi_dcs_write_buffer(ctx->dsi, key_lock, sizeof(key_lock));
+
+	/* Read 90Hz factory SPI-flash gamma (0x1c4 = 452 bytes incl. 2B checksum) */
+	for (retry = 0; retry < 3; retry++) {
+		u32 csum = 0;
+		u8 csum_bytes[2] = { 0, 0 };
+
+		if (retry > 0)
+			msleep(50);
+
+		ret = 0;
+		for (i = 0; i < 0x1c4; i++) {
+			u8 val;
+
+			c1_addr[2] = (i >> 8) & 0xff;
+			c1_addr[3] = i & 0xff;
+
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, key_unlock, sizeof(key_unlock));
+			if (ret < 0)
+				break;
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, flash_f1, sizeof(flash_f1));
+			if (ret < 0)
+				break;
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, flash_p1, sizeof(flash_p1));
+			if (ret < 0)
+				break;
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, flash_c0, sizeof(flash_c0));
+			if (ret < 0)
+				break;
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, flash_p2, sizeof(flash_p2));
+			if (ret < 0)
+				break;
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, flash_c0, sizeof(flash_c0));
+			if (ret < 0)
+				break;
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, flash_p3, sizeof(flash_p3));
+			if (ret < 0)
+				break;
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, flash_b0_7, sizeof(flash_b0_7));
+			if (ret < 0)
+				break;
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, c1_addr, sizeof(c1_addr));
+			if (ret < 0)
+				break;
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, flash_c0, sizeof(flash_c0));
+			if (ret < 0)
+				break;
+			ret = mipi_dsi_dcs_write_buffer(ctx->dsi, flash_b0_b, sizeof(flash_b0_b));
+			if (ret < 0)
+				break;
+
+			ret = mipi_dsi_dcs_read(ctx->dsi, 0xfb, fb_buf, sizeof(fb_buf));
+			mipi_dsi_dcs_write_buffer(ctx->dsi, key_lock, sizeof(key_lock));
+			if (ret < (int)sizeof(fb_buf)) {
+				ret = ret < 0 ? ret : -EIO;
+				break;
+			}
+
+			val = fb_buf[1];
+			if (i < 135)
+				ctx->flash_gamma_c8[i] = val;
+			else if (i < 315)
+				ctx->flash_gamma_c9[i - 135] = val;
+			else if (i < 360)
+				ctx->flash_gamma_b3[i - 315] = val;
+
+			if (i < 450)
+				csum += val;
+			else
+				csum_bytes[i - 450] = val;
+			ret = 0;
+		}
+
+		if (ret == 0 && csum != 0 &&
+		    ((csum & 0xffff) == (((u32)csum_bytes[0] << 8) | csum_bytes[1]))) {
+			ctx->gamma_ready = true;
+			dev_info(&ctx->dsi->dev,
+				 "gamma calibration ready: 60Hz OTP + 90Hz flash (csum=0x%04x)\n",
+				 csum & 0xffff);
+			ctx->dsi->mode_flags = saved_flags;
+			return 0;
+		}
+
+		dev_warn(&ctx->dsi->dev,
+			 "gamma flash read attempt %d failed (ret=%d csum=0x%04x expect=0x%02x%02x)\n",
+			 retry + 1, ret, csum & 0xffff, csum_bytes[0], csum_bytes[1]);
+	}
+
+	ctx->dsi->mode_flags = saved_flags;
+	return -EIO;
+
+err_otp:
+	mipi_dsi_dcs_write_buffer(ctx->dsi, key_lock, sizeof(key_lock));
+	ctx->dsi->mode_flags = saved_flags;
+	dev_warn(&ctx->dsi->dev, "gamma OTP read failed (%d), using timing-switch fallback\n", ret);
+	return ret < 0 ? ret : -EIO;
+}
+
+static void umi_panel_send_gamma_table(struct umi_panel *ctx, u8 reg,
+				       const u8 *data, size_t len)
+{
+	ctx->gamma_tx_buf[0] = reg;
+	memcpy(&ctx->gamma_tx_buf[1], data, len);
+	mipi_dsi_dcs_write_buffer(ctx->dsi, ctx->gamma_tx_buf, len + 1);
+}
+
 static void umi_panel_apply_refresh_rate(struct umi_panel *ctx, u32 vrefresh)
 {
 	unsigned long saved_flags = ctx->dsi->mode_flags;
@@ -412,6 +570,30 @@ static void umi_panel_apply_refresh_rate(struct umi_panel *ctx, u32 vrefresh)
 	 * completes in microseconds without stalling frames or causing flicker.
 	 */
 	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+
+	if (ctx->gamma_ready) {
+		static const u8 unlock[] = { 0xf0, 0x5a, 0x5a };
+		static const u8 lock[] = { 0xf0, 0xa5, 0xa5 };
+		static const u8 b0_b3[] = { 0xb0, 0x02 };
+		static const u8 b0_fps[] = { 0xb0, 0x05 };
+		const u8 ctrl[] = { 0x53, vrefresh == 60 ? 0x20 : 0x30 };
+		const u8 fps_val[] = { 0xb1, vrefresh == 60 ? 0x20 : 0x10 };
+		const u8 *c8 = vrefresh == 60 ? ctx->otp_gamma_c8 : ctx->flash_gamma_c8;
+		const u8 *c9 = vrefresh == 60 ? ctx->otp_gamma_c9 : ctx->flash_gamma_c9;
+		const u8 *b3 = vrefresh == 60 ? ctx->otp_gamma_b3 : ctx->flash_gamma_b3;
+
+		mipi_dsi_dcs_write_buffer(ctx->dsi, unlock, sizeof(unlock));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, ctrl, sizeof(ctrl));
+		umi_panel_send_gamma_table(ctx, 0xc8, c8, sizeof(ctx->otp_gamma_c8));
+		umi_panel_send_gamma_table(ctx, 0xc9, c9, sizeof(ctx->otp_gamma_c9));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, b0_b3, sizeof(b0_b3));
+		umi_panel_send_gamma_table(ctx, 0xb3, b3, sizeof(ctx->otp_gamma_b3));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, b0_fps, sizeof(b0_fps));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, fps_val, sizeof(fps_val));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, lock, sizeof(lock));
+		ctx->dsi->mode_flags = saved_flags;
+		goto out_gpio;
+	}
 
 	if (vrefresh == 60) {
 		seq = ctx->cfg.timing_switch_60_seq;
@@ -452,6 +634,7 @@ static void umi_panel_apply_refresh_rate(struct umi_panel *ctx, u32 vrefresh)
 
 	ctx->dsi->mode_flags = saved_flags;
 
+out_gpio:
 	if (ctx->disprate_gpio)
 		gpiod_set_value_cansleep(ctx->disprate_gpio, vrefresh >= 90 ? 1 : 0);
 }
@@ -511,6 +694,8 @@ static int umi_panel_prepare(struct drm_panel *panel)
 				 ctx->cfg.on_seq, ctx->cfg.on_seq_len);
 	if (ret)
 		goto err_off;
+
+	umi_panel_read_gamma_calibration(ctx);
 
 	/*
 	 * Select 60 Hz vs 90 Hz panel refresh rate based on active DRM mode.
