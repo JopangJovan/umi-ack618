@@ -364,6 +364,7 @@ setprop sys.use_memfd false
 # Performance tuning: MGLRU, uclamp, GPU 10ms devfreq polling, UFS 3.0 direct dispatch, VM
 echo y > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true
 echo 10 > /sys/class/devfreq/3d00000.gpu/polling_interval 2>/dev/null || true
+echo 670000000 > /sys/class/devfreq/3d00000.gpu/max_freq 2>/dev/null || true
 for b in /sys/block/sd*; do
   [ -d "$b/queue" ] || continue
   echo none > "$b/queue/scheduler" 2>/dev/null || true

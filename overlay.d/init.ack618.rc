@@ -59,18 +59,6 @@ service ack618_raise_wake /data/adb/modules/umi_disable_fodbridge/umi-raise-wake
     seclabel u:r:init:s0
     disabled
 
-# Keep UBWC enabled globally for full app/UI performance; in SurfaceFlinger
-# RenderEngine use noubwc,gmem,unaligned_store (noubwc prevents CCU TRANSLATION
-# GPU faults / soft reboots, gmem keeps blur passes fast in on-chip SRAM).
-service surfaceflinger /system/bin/surfaceflinger
-    class core animation
-    user system
-    group graphics drmrpc readproc system
-    capabilities SYS_NICE
-    setenv TU_DEBUG noubwc,gmem,unaligned_store
-    onrestart restart --only-if-running zygote
-    task_profiles HighPerformance
-
 on property:init.svc.vendor.umi_fod_surface=running
     stop vendor.umi_fod_surface
 
