@@ -79,6 +79,17 @@ static FILE *g_log = NULL;
 static int64_t now_ms(void);
 static void log_msg(const char *fmt, ...);
 
+static bool is_dt2w_enabled(void)
+{
+	int fd = open(DEV_XIAOMI_TOUCH, O_RDWR);
+	if (fd < 0)
+		return false;
+	int buf[2] = { 14, 0 };
+	int rc = ioctl(fd, 0x5401, buf);
+	close(fd);
+	return (rc == 0 && buf[0] != 0);
+}
+
 static void send_xiaomi_touch_extcmd(int mode, int val)
 {
 	int fd = open(DEV_XIAOMI_TOUCH, O_RDWR);
@@ -503,6 +514,15 @@ int main(void)
 	bool btn_info = false;
 	bool in_fod = false;
 
+	/* AOD Doze double-tap-to-wake state (respects /dev/xiaomi-touch cmd 14) */
+	int prev_active = 0;
+	bool tap_valid = false;
+	int64_t tap_down_ms = 0;
+	int tap_down_x = 0, tap_down_y = 0;
+	int tap_last_x = 0, tap_last_y = 0;
+	int64_t last_tap_up_ms = 0;
+	int last_tap_x = 0, last_tap_y = 0;
+
 	struct pollfd pfd = {
 		.fd = ev_fd,
 		.events = POLLIN,
@@ -549,6 +569,18 @@ int main(void)
 							btn_info = false;
 						}
 					} else if (e->type == EV_SYN && e->code == SYN_REPORT) {
+						int active = 0;
+						int first_x = 0, first_y = 0;
+						for (int s = 0; s < MAX_SLOTS; s++) {
+							if (slots[s].tracking_id >= 0) {
+								if (active == 0) {
+									first_x = slots[s].x;
+									first_y = slots[s].y;
+								}
+								active++;
+							}
+						}
+
 						bool now_in_fod = any_slot_in_fod(slots, btn_info);
 						if (now_in_fod && !in_fod) {
 							in_fod = true;
@@ -562,6 +594,52 @@ int main(void)
 							if (atomic_load(&g_hbm_on))
 								set_hbm_state(false, "evdev_fod_up");
 						}
+
+						/* AOD Doze DT2W: active touch while panel is in low-brightness Doze */
+						if (active == 1 && prev_active == 0) {
+							if (is_screen_off()) {
+								tap_valid = true;
+								tap_down_ms = now_ms();
+								tap_down_x = first_x;
+								tap_down_y = first_y;
+								tap_last_x = first_x;
+								tap_last_y = first_y;
+							} else {
+								tap_valid = false;
+								last_tap_up_ms = 0;
+							}
+						} else if (active == 1 && tap_valid) {
+							tap_last_x = first_x;
+							tap_last_y = first_y;
+						} else if (active > 1) {
+							tap_valid = false;
+						} else if (active == 0 && prev_active == 1 && tap_valid) {
+							int64_t now = now_ms();
+							int dx_move = tap_last_x - tap_down_x;
+							int dy_move = tap_last_y - tap_down_y;
+							tap_valid = false;
+							if ((now - tap_down_ms) <= 300 &&
+							    (dx_move * dx_move + dy_move * dy_move) <= 100 * 100) {
+								int dx_prev = tap_last_x - last_tap_x;
+								int dy_prev = tap_last_y - last_tap_y;
+								if (last_tap_up_ms > 0 &&
+								    (now - last_tap_up_ms) <= 450 &&
+								    (dx_prev * dx_prev + dy_prev * dy_prev) <= 180 * 180 &&
+								    is_screen_off() && is_dt2w_enabled()) {
+									log_msg("AOD Doze double-tap (%d,%d) -> wakeup_screen()",
+										tap_last_x, tap_last_y);
+									wakeup_screen();
+									last_tap_up_ms = 0;
+								} else {
+									last_tap_up_ms = now;
+									last_tap_x = tap_last_x;
+									last_tap_y = tap_last_y;
+								}
+							} else {
+								last_tap_up_ms = 0;
+							}
+						}
+						prev_active = active;
 					}
 				}
 			}
