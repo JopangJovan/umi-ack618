@@ -36,6 +36,12 @@ fi
 
 mkdir -p /data/vendor/firmware/update/qca /data/vendor/firmware/update/ath11k/QCA6390/hw2.0 /data/vendor/firmware/update/qcom
 [ -d /vendor/firmware_mnt/image/sdx55m ] && ln -sfn /vendor/firmware_mnt/image/sdx55m /data/vendor/firmware/update/qcom/sdx55m
+# Use Mi 10 stock QCA6390 RF calibration BDF (bdwlan.elf -> board.bin) instead of generic board-2.bin
+if [ -f /vendor/firmware_mnt/image/qca6390/bdwlan.elf ]; then
+  cp -f /vendor/firmware_mnt/image/qca6390/bdwlan.elf /data/vendor/firmware/update/ath11k/QCA6390/hw2.0/board.bin
+  chmod 0644 /data/vendor/firmware/update/ath11k/QCA6390/hw2.0/board.bin
+  rm -f /data/vendor/firmware/update/ath11k/QCA6390/hw2.0/board-2.bin
+fi
 ln -sf /vendor/bt_firmware/image/htbtfw20.tlv /data/vendor/firmware/update/qca/htbtfw20.tlv
 ln -sf /vendor/bt_firmware/image/htnv20.bin /data/vendor/firmware/update/qca/htnv20.bin
 touch /dev/wlan && chmod 0666 /dev/wlan
