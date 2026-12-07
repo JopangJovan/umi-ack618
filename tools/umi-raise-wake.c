@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * umi-raise-wake — Hardware ADSP Raise-to-Wake bridge for Xiaomi Mi 10 (umi)
+ * on ColorOS 17.
+ *
+ * ColorOS ScreenOffGestureService listens to android.sensor.tilt_detector (22)
+ * expecting OPlus-specific tilt values, whereas umi's Xiaomi ADSP exposes the
+ * low-power hardware wakeup sensor xiaomi.sensor.pickup (type 33171036).
+ *
+ * This daemon blocks in ALooper_pollOnce(-1) (0% CPU) waiting for ADSP
+ * pickup Wakeup events, verifies the screen is off/AOD and ColorOS's
+ * oplus_customize_gesture_wake_up_arouse setting is enabled, and emits
+ * KEY_WAKEUP via uinput.
+ */
+
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <linux/uinput.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SENSOR_TYPE_XIAOMI_PICKUP 33171036
+#define SYSFS_BL_POWER      "/sys/class/backlight/panel0-backlight/bl_power"
+#define SYSFS_BL_BRIGHTNESS "/sys/class/backlight/panel0-backlight/brightness"
+#define LOG_FILE            "/data/local/tmp/umi-raise-wake.log"
+
+/* Minimal Android NDK sensor/looper ABI (arm64) */
+typedef struct ASensorManager ASensorManager;
+typedef struct ASensor ASensor;
+typedef struct ASensorEventQueue ASensorEventQueue;
+typedef struct ALooper ALooper;
+typedef const ASensor *ASensorRef;
+typedef const ASensorRef *ASensorList;
+
+typedef struct ASensorEvent {
+	int32_t version;
+	int32_t sensor;
+	int32_t type;
+	int32_t reserved0;
+	int64_t timestamp;
+	union {
+		float data[16];
+		int64_t u64[8];
+	};
+	uint32_t flags;
+	int32_t reserved1[3];
+} ASensorEvent;
+
+typedef ASensorManager *(*fn_getInstanceForPackage)(const char *);
+typedef ASensorManager *(*fn_getInstance)(void);
+typedef int (*fn_getSensorList)(ASensorManager *, ASensorList *);
+typedef int (*fn_getType)(const ASensor *);
+typedef const char *(*fn_getName)(const ASensor *);
+typedef bool (*fn_isWakeUpSensor)(const ASensor *);
+typedef ASensorEventQueue *(*fn_createEventQueue)(ASensorManager *, ALooper *, int, void *, void *);
+typedef int (*fn_enableSensor)(ASensorEventQueue *, const ASensor *);
+typedef int (*fn_disableSensor)(ASensorEventQueue *, const ASensor *);
+typedef ssize_t (*fn_getEvents)(ASensorEventQueue *, ASensorEvent *, size_t);
+typedef ALooper *(*fn_looperPrepare)(int);
+typedef int (*fn_looperPollOnce)(int, int *, int *, void **);
+
+static volatile sig_atomic_t g_running = 1;
+static int g_uinput_fd = -1;
+static FILE *g_log = NULL;
+
+static int64_t now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void log_msg(const char *fmt, ...)
+{
+	if (!g_log)
+		return;
+	va_list ap;
+	fprintf(g_log, "[%lld.%03lld] ", (long long)(now_ms() / 1000),
+		(long long)(now_ms() % 1000));
+	va_start(ap, fmt);
+	vfprintf(g_log, fmt, ap);
+	va_end(ap);
+	fprintf(g_log, "\n");
+	fflush(g_log);
+}
+
+static int parse_int(const char *s)
+{
+	int v = 0;
+	while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r')
+		s++;
+	while (*s >= '0' && *s <= '9') {
+		v = v * 10 + (*s - '0');
+		s++;
+	}
+	return v;
+}
+
+static bool is_screen_off(void)
+{
+	char buf[32] = {0};
+	int fd = open(SYSFS_BL_POWER, O_RDONLY);
+	if (fd >= 0) {
+		ssize_t n = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		if (n > 0 && parse_int(buf) != 0)
+			return true;
+	}
+	fd = open(SYSFS_BL_BRIGHTNESS, O_RDONLY);
+	if (fd >= 0) {
+		memset(buf, 0, sizeof(buf));
+		ssize_t n = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		if (n > 0 && parse_int(buf) < 200)
+			return true;
+	}
+	return false;
+}
+
+static bool is_raise_to_wake_enabled(void)
+{
+	FILE *fp = popen("settings get secure oplus_customize_gesture_wake_up_arouse 2>/dev/null", "r");
+	if (!fp)
+		return true;
+	char buf[32] = {0};
+	bool en = false;
+	if (fgets(buf, sizeof(buf), fp))
+		en = (parse_int(buf) != 0);
+	pclose(fp);
+	return en;
+}
+
+static void init_uinput_wakeup(void)
+{
+	int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+	if (fd < 0) {
+		log_msg("uinput open failed");
+		return;
+	}
+	ioctl(fd, UI_SET_EVBIT, EV_KEY);
+	ioctl(fd, UI_SET_KEYBIT, KEY_WAKEUP);
+
+	struct uinput_setup usetup;
+	memset(&usetup, 0, sizeof(usetup));
+	usetup.id.bustype = BUS_VIRTUAL;
+	usetup.id.vendor = 0x18d1;
+	usetup.id.product = 0xf0d2;
+	snprintf(usetup.name, UINPUT_MAX_NAME_SIZE, "umi-raise-wake");
+
+	if (ioctl(fd, UI_DEV_SETUP, &usetup) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
+		log_msg("uinput create failed");
+		close(fd);
+		return;
+	}
+	g_uinput_fd = fd;
+	log_msg("uinput KEY_WAKEUP ready");
+}
+
+static void wakeup_screen(void)
+{
+	static int64_t last_wake_ms = 0;
+	int64_t now = now_ms();
+	if (now - last_wake_ms < 800)
+		return;
+	last_wake_ms = now;
+
+	if (g_uinput_fd >= 0) {
+		struct input_event ev[4];
+		memset(ev, 0, sizeof(ev));
+		ev[0].type = EV_KEY; ev[0].code = KEY_WAKEUP; ev[0].value = 1;
+		ev[1].type = EV_SYN; ev[1].code = SYN_REPORT; ev[1].value = 0;
+		ev[2].type = EV_KEY; ev[2].code = KEY_WAKEUP; ev[2].value = 0;
+		ev[3].type = EV_SYN; ev[3].code = SYN_REPORT; ev[3].value = 0;
+		ssize_t n = write(g_uinput_fd, ev, sizeof(ev));
+		log_msg("pickup -> uinput KEY_WAKEUP (bytes=%zd)", n);
+	}
+}
+
+static void handle_sig(int s)
+{
+	(void)s;
+	g_running = 0;
+}
+
+static int run_daemon(void)
+{
+	signal(SIGTERM, handle_sig);
+	signal(SIGINT, handle_sig);
+	signal(SIGPIPE, SIG_IGN);
+
+	g_log = fopen(LOG_FILE, "w");
+	log_msg("umi-raise-wake starting");
+	init_uinput_wakeup();
+
+	void *lib = dlopen("/system/lib64/libandroid.so", RTLD_NOW);
+	if (!lib) {
+		log_msg("dlopen libandroid.so failed: %s", dlerror());
+		return 1;
+	}
+
+	fn_getInstanceForPackage getMgrPkg = dlsym(lib, "ASensorManager_getInstanceForPackage");
+	fn_getInstance getMgr = dlsym(lib, "ASensorManager_getInstance");
+	fn_getSensorList getList = dlsym(lib, "ASensorManager_getSensorList");
+	fn_getType getType = dlsym(lib, "ASensor_getType");
+	fn_getName getName = dlsym(lib, "ASensor_getName");
+	fn_isWakeUpSensor isWakeUp = dlsym(lib, "ASensor_isWakeUpSensor");
+	fn_createEventQueue createQ = dlsym(lib, "ASensorManager_createEventQueue");
+	fn_enableSensor enableS = dlsym(lib, "ASensorEventQueue_enableSensor");
+	fn_disableSensor disableS = dlsym(lib, "ASensorEventQueue_disableSensor");
+	fn_getEvents getEvents = dlsym(lib, "ASensorEventQueue_getEvents");
+	fn_looperPrepare looperPrep = dlsym(lib, "ALooper_prepare");
+	fn_looperPollOnce looperPoll = dlsym(lib, "ALooper_pollOnce");
+
+	if (!getList || !getType || !createQ || !enableS || !getEvents || !looperPrep || !looperPoll) {
+		log_msg("missing ASensorManager symbols");
+		return 1;
+	}
+
+	ASensorManager *mgr = getMgrPkg ? getMgrPkg("com.oplus.gesture") : getMgr();
+	if (!mgr) {
+		log_msg("ASensorManager_getInstance returned NULL");
+		return 1;
+	}
+
+	ASensorList list = NULL;
+	int count = getList(mgr, &list);
+	const ASensor *pickup = NULL;
+	for (int i = 0; i < count; i++) {
+		int t = getType(list[i]);
+		if (t == SENSOR_TYPE_XIAOMI_PICKUP) {
+			bool wk = isWakeUp ? isWakeUp(list[i]) : false;
+			log_msg("found pickup sensor: %s (type=%d wakeup=%d)",
+				getName ? getName(list[i]) : "?", t, wk ? 1 : 0);
+			if (wk || !pickup)
+				pickup = list[i];
+		}
+	}
+
+	if (!pickup) {
+		log_msg("ERROR: xiaomi.sensor.pickup (33171036) not found (total=%d)", count);
+		return 1;
+	}
+
+	ALooper *looper = looperPrep(1 /* ALOOPER_PREPARE_ALLOW_NON_CALLBACKS */);
+	ASensorEventQueue *q = createQ(mgr, looper, 1, NULL, NULL);
+	if (!q) {
+		log_msg("ERROR: createEventQueue failed");
+		return 1;
+	}
+
+	int rc = enableS(q, pickup);
+	log_msg("enabled pickup Wakeup sensor: rc=%d", rc);
+	if (rc < 0)
+		return 1;
+
+	while (g_running) {
+		int ident = looperPoll(-1, NULL, NULL, NULL);
+		if (ident == 1) {
+			ASensorEvent ev[8];
+			ssize_t n;
+			while ((n = getEvents(q, ev, 8)) > 0) {
+				for (ssize_t i = 0; i < n; i++) {
+					log_msg("pickup event: type=%d val0=%.2f val1=%.2f screen_off=%d",
+						ev[i].type, ev[i].data[0], ev[i].data[1],
+						is_screen_off() ? 1 : 0);
+					if (is_screen_off() && is_raise_to_wake_enabled())
+						wakeup_screen();
+				}
+			}
+		}
+	}
+
+	if (disableS)
+		disableS(q, pickup);
+	if (g_uinput_fd >= 0)
+		close(g_uinput_fd);
+	if (g_log)
+		fclose(g_log);
+	return 0;
+}
+
+void _start(void)
+{
+	exit(run_daemon());
+}
