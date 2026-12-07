@@ -349,6 +349,31 @@
 	zap-shader {
 		firmware-name = "a650_zap.mdt";
 	};
+
+	/* 905 MHz stable GPU overclock (replaces unstable 940 MHz OPP) */
+	opp-table {
+		opp-670000000 {
+			opp-supported-hw = <0xf>;
+		};
+
+		opp-755000000 {
+			opp-hz = /bits/ 64 <755000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
+			opp-supported-hw = <0xf>;
+		};
+
+		opp-835000000 {
+			opp-hz = /bits/ 64 <835000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
+			opp-supported-hw = <0xf>;
+		};
+
+		opp-905000000 {
+			opp-hz = /bits/ 64 <905000000>;
+			opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
+			opp-supported-hw = <0xf>;
+		};
+	};
 };
 
 /* --- PCIe0 -> QCA6390 Wi-Fi --- */

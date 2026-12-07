@@ -187,14 +187,107 @@ static const struct file_operations goodix_fops = {
 	.compat_ioctl = goodix_ioctl,
 };
 
-/* Minimal /dev/xiaomi-touch bridge for ColorOS 17 fod-touchcmd */
-static long xiaomi_touch_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+/*
+ * /dev/xiaomi-touch bridge (stock 4.19 xiaomi_touch.h ABI):
+ *   TOUCH_MAGIC = 'T' (0x54)
+ *     nr 0 = SET_CUR_VALUE (0x5400): int buf[2] = { mode, value }
+ *     nr 1 = GET_CUR_VALUE (0x5401): int buf[2] = { mode, ... } -> buf[0] = value
+ *     nr 2 = RESET_MODE    (0x5402): int buf[2] = { mode, ... }
+ *     nr 3 = GET_MAX_VALUE (0x5403)
+ *     nr 4 = GET_MIN_VALUE (0x5404)
+ *     nr 5 = GET_DEF_VALUE (0x5405)
+ *   Mode 14 = Touch_Doubletap_Mode -> wired into fts521 DT2W.
+ */
+#define XIAOMI_TOUCH_MAGIC		'T'
+#define XIAOMI_TOUCH_DOUBLETAP_MODE	14
+#define XIAOMI_TOUCH_MODE_MAX		32
+
+static int xiaomi_touch_modes[XIAOMI_TOUCH_MODE_MAX];
+
+int __weak fts_umi_set_dt2w(bool enable)
 {
 	return 0;
 }
 
+static int xiaomi_touch_apply_mode(int mode, int val)
+{
+	if (mode < 0 || mode >= XIAOMI_TOUCH_MODE_MAX)
+		return -EINVAL;
+
+	xiaomi_touch_modes[mode] = val;
+	pr_info("xiaomi-touch: set mode=%d val=%d\n", mode, val);
+
+	if (mode == XIAOMI_TOUCH_DOUBLETAP_MODE)
+		return fts_umi_set_dt2w(val != 0);
+
+	return 0;
+}
+
+static long xiaomi_touch_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	int buf[2] = { 0, 0 };
+	unsigned int nr = _IOC_NR(cmd);
+
+	if (_IOC_TYPE(cmd) != XIAOMI_TOUCH_MAGIC)
+		return 0;
+
+	if (!arg)
+		return -EINVAL;
+
+	if (copy_from_user(buf, (void __user *)arg, sizeof(buf)))
+		return -EFAULT;
+
+	switch (nr) {
+	case 0: /* TOUCH_IOC_SET_CUR_VALUE / SETMODE (0x5400) */
+		return xiaomi_touch_apply_mode(buf[0], buf[1]);
+	case 1: /* TOUCH_IOC_GET_CUR_VALUE / GETMODE (0x5401) */
+		if (buf[0] < 0 || buf[0] >= XIAOMI_TOUCH_MODE_MAX)
+			return -EINVAL;
+		buf[0] = xiaomi_touch_modes[buf[0]];
+		if (copy_to_user((void __user *)arg, buf, sizeof(buf)))
+			return -EFAULT;
+		return 0;
+	case 2: /* TOUCH_IOC_RESET_MODE (0x5402) */
+		return xiaomi_touch_apply_mode(buf[0], 0);
+	case 3: /* TOUCH_IOC_GET_MAX_VALUE (0x5403) */
+		buf[0] = 1;
+		if (copy_to_user((void __user *)arg, buf, sizeof(buf)))
+			return -EFAULT;
+		return 0;
+	case 4: /* TOUCH_IOC_GET_MIN_VALUE (0x5404) */
+	case 5: /* TOUCH_IOC_GET_DEF_VALUE (0x5405) */
+		buf[0] = 0;
+		if (copy_to_user((void __user *)arg, buf, sizeof(buf)))
+			return -EFAULT;
+		return 0;
+	default:
+		return 0;
+	}
+}
+
+static ssize_t xiaomi_touch_write(struct file *filp, const char __user *ubuf,
+				  size_t count, loff_t *ppos)
+{
+	char kbuf[32];
+	int mode = 0, val = 0;
+	size_t len = min(count, sizeof(kbuf) - 1);
+
+	if (copy_from_user(kbuf, ubuf, len))
+		return -EFAULT;
+	kbuf[len] = '\0';
+
+	if (sscanf(kbuf, "%d,%d", &mode, &val) == 2 ||
+	    sscanf(kbuf, "%d %d", &mode, &val) == 2) {
+		int ret = xiaomi_touch_apply_mode(mode, val);
+		if (ret)
+			return ret;
+	}
+	return count;
+}
+
 static const struct file_operations xiaomi_touch_fops = {
 	.owner = THIS_MODULE,
+	.write = xiaomi_touch_write,
 	.unlocked_ioctl = xiaomi_touch_ioctl,
 	.compat_ioctl = xiaomi_touch_ioctl,
 };

@@ -2248,7 +2248,7 @@ static void fts_gesture_event_handler(struct fts_ts_info *info,
 		switch (event[2]) {
 		case GEST_ID_DBLTAP:
 			value = KEY_WAKEUP;
-			logError(0, "%s %s: double tap !\n", tag, __func__);
+			logError(1, "%s %s: double tap wakeup!\n", tag, __func__);
 			needCoords = 0;
 			break;
 
@@ -2425,6 +2425,15 @@ static irqreturn_t fts_event_handler(int irq, void *ts_info)
 	event_dispatch_handler_t event_handler;
 
 	pm_wakeup_event(info->dev, jiffies_to_msecs(HZ));
+
+	if (info->sensor_sleep) {
+		if (!wait_for_completion_timeout(&info->pm_resume_completion,
+						 msecs_to_jiffies(500))) {
+			logError(1, "%s %s: pm_resume_completion timeout\n",
+				 tag, __func__);
+			return IRQ_HANDLED;
+		}
+	}
 
 	/* read the FIFO and parsing events */
 
@@ -3234,7 +3243,7 @@ static void fts_suspend_work(struct work_struct *work)
 	info->resume_bit = 0;
 
 #ifdef CONFIG_PINCTRL
-	if (info->ts_pinctrl) {
+	if (info->ts_pinctrl && !info->gesture_enabled) {
 		int r = pinctrl_select_state(info->ts_pinctrl,
 					     info->pinctrl_state_suspend);
 		if (r < 0)
@@ -3249,10 +3258,85 @@ static void fts_suspend_work(struct work_struct *work)
 	info->sensor_sleep = true;
 
 	if (info->gesture_enabled) {
-		logError(0, "%s %s: enter gesture mode!\n", tag, __func__);
+		logError(1, "%s %s: enter gesture mode (DT2W active)!\n", tag,
+			 __func__);
 		fts_enableInterrupt();
 	}
 }
+
+/**
+ * Enable or disable Double-Tap-to-Wake (GEST_ID_DBLTAP) via /dev/xiaomi-touch
+ * cmd 14 (Touch_Doubletap_Mode), matching stock 4.19 umi behavior.
+ */
+int fts_umi_set_dt2w(bool enable)
+{
+#ifdef GESTURE_MODE
+	u8 dt2w_mask[GESTURE_MASK_SIZE] = { 0 };
+	int res;
+
+	if (!fts_info)
+		return -ENODEV;
+
+	fromIDtoMask(GEST_ID_DBLTAP, dt2w_mask, GESTURE_MASK_SIZE);
+	res = updateGestureMask(dt2w_mask, GESTURE_MASK_SIZE,
+				enable ? FEAT_ENABLE : FEAT_DISABLE);
+	if (res < OK) {
+		logError(1, "%s %s: updateGestureMask(%d) failed: %08X\n",
+			 tag, __func__, enable, res);
+		return -EIO;
+	}
+
+	fts_info->gesture_enabled = isAnyGestureActive();
+	logError(1, "%s %s: DT2W %s (gesture_enabled=%d, sensor_sleep=%d)\n",
+		 tag, __func__, enable ? "enabled" : "disabled",
+		 fts_info->gesture_enabled, fts_info->sensor_sleep);
+
+	/* If panel is already off, apply gesture mode transition immediately */
+	if (fts_info->sensor_sleep) {
+		if (fts_info->gesture_enabled) {
+#ifdef CONFIG_PINCTRL
+			if (fts_info->ts_pinctrl)
+				pinctrl_select_state(fts_info->ts_pinctrl,
+						     fts_info->pinctrl_state_active);
+#endif
+			fts_mode_handler(fts_info, 0);
+			fts_enableInterrupt();
+		} else {
+			if (IS_POWER_MODE(fts_info->mode, SCAN_MODE_LOW_POWER))
+				disable_irq_wake(fts_info->client->irq);
+			fts_disableInterrupt();
+			fts_mode_handler(fts_info, 0);
+		}
+	}
+	return 0;
+#else
+	return -EOPNOTSUPP;
+#endif
+}
+EXPORT_SYMBOL_GPL(fts_umi_set_dt2w);
+
+/**
+ * Panel power state bridge called by panel-xiaomi-umi on real DPMS off/on
+ * (skipping seamless refresh-rate switches).
+ */
+void fts_umi_panel_notify(bool on)
+{
+	if (!fts_info || !fts_info->event_wq)
+		return;
+
+	if (on) {
+		if (!fts_info->sensor_sleep)
+			return;
+		cancel_work_sync(&fts_info->suspend_work);
+		queue_work(fts_info->event_wq, &fts_info->resume_work);
+	} else {
+		if (fts_info->sensor_sleep)
+			return;
+		cancel_work_sync(&fts_info->resume_work);
+		queue_work(fts_info->event_wq, &fts_info->suspend_work);
+	}
+}
+EXPORT_SYMBOL_GPL(fts_umi_panel_notify);
 /** @}*/
 
 /**
@@ -3917,6 +4001,8 @@ static int fts_probe(struct spi_device *client)
 #endif
 
 	mutex_init(&(info->input_report_mutex));
+	init_completion(&info->pm_resume_completion);
+	complete_all(&info->pm_resume_completion);
 
 #ifdef GESTURE_MODE
 	mutex_init(&gestureMask_mutex);
@@ -4101,11 +4187,36 @@ static const struct i2c_device_id fts_device_id[] = { { FTS_TS_DRV_NAME, 0 },
 						      {} };
 MODULE_DEVICE_TABLE(i2c, fts_device_id);
 
+#ifdef CONFIG_PM_SLEEP
+static int fts_pm_suspend(struct device *dev)
+{
+	struct fts_ts_info *info = dev_get_drvdata(dev);
+
+	if (info)
+		reinit_completion(&info->pm_resume_completion);
+	return 0;
+}
+
+static int fts_pm_resume(struct device *dev)
+{
+	struct fts_ts_info *info = dev_get_drvdata(dev);
+
+	if (info)
+		complete_all(&info->pm_resume_completion);
+	return 0;
+}
+
+static SIMPLE_DEV_PM_OPS(fts_pm_ops, fts_pm_suspend, fts_pm_resume);
+#endif
+
 static struct i2c_driver fts_i2c_driver = {
 	.driver			= {
 		.name		= FTS_TS_DRV_NAME,
 		.owner 		= THIS_MODULE,
 		.of_match_table = fts_of_match_table,
+#ifdef CONFIG_PM_SLEEP
+		.pm		= &fts_pm_ops,
+#endif
 	},
 	.probe			= fts_probe,
 	.remove			= fts_remove,

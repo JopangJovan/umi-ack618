@@ -9413,8 +9413,10 @@ exit_unreg_chrdev_region:
 
 static void qseecom_deinit_dev(void)
 {
-	kfree(qseecom.dev->dma_parms);
-	qseecom.dev->dma_parms = NULL;
+	/*
+	 * In Linux 6.18 dma_parms is embedded in struct platform_device;
+	 * do not kfree(qseecom.dev->dma_parms) or SLAB will corrupt pdev.
+	 */
 	cdev_del(&qseecom.cdev);
 	device_destroy(qseecom.driver_class, qseecom.qseecom_device_no);
 	class_destroy(qseecom.driver_class);

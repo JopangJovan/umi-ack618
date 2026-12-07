@@ -31,6 +31,7 @@
 #ifndef _LINUX_FTS_I2C_H_
 #define _LINUX_FTS_I2C_H_
 
+#include <linux/completion.h>
 #include <linux/device.h>
 #include "fts_lib/ftsSoftware.h"
 #include "fts_lib/ftsHardware.h"
@@ -263,6 +264,7 @@ struct fts_ts_info {
 	/* input lock */
 	struct mutex input_report_mutex; /* /< mutex for handling the report
 						 * of the pressure of keys */
+	struct completion pm_resume_completion; /* /< wait for I2C bus resume */
 
 	/* switches for features */
 	int gesture_enabled; /* /< if set, the gesture mode will be enabled
@@ -280,6 +282,8 @@ struct fts_ts_info {
 };
 
 int fts_chip_powercycle(struct fts_ts_info *info);
+int fts_umi_set_dt2w(bool enable);
+void fts_umi_panel_notify(bool on);
 extern int input_register_notifier_client(struct notifier_block *nb);
 extern int input_unregister_notifier_client(struct notifier_block *nb);
 

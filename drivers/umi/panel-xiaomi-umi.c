@@ -722,6 +722,10 @@ err_off:
 	return ret;
 }
 
+void __weak fts_umi_panel_notify(bool on)
+{
+}
+
 static int umi_panel_enable(struct drm_panel *panel)
 {
 	struct umi_panel *ctx = to_umi_panel(panel);
@@ -746,6 +750,7 @@ static int umi_panel_enable(struct drm_panel *panel)
 			backlight_enable(ctx->bl);
 	}
 
+	fts_umi_panel_notify(true);
 	return 0;
 }
 
@@ -766,6 +771,7 @@ static int umi_panel_disable(struct drm_panel *panel)
 	cancel_delayed_work_sync(&ctx->bl_delay_work);
 	if (ctx->bl)
 		backlight_disable(ctx->bl);
+	fts_umi_panel_notify(false);
 	return 0;
 }
 
