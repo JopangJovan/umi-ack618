@@ -59,6 +59,18 @@ service ack618_raise_wake /data/adb/modules/umi_disable_fodbridge/umi-raise-wake
     seclabel u:r:init:s0
     disabled
 
+# Keep UBWC + GMEM enabled globally for apps/games, and keep UBWC enabled in
+# SurfaceFlinger (no noubwc lag), but force sysmem in SurfaceFlinger only to
+# bypass GMEM CCU tile load/store (fixes source=CCU TRANSLATION GPU faults).
+service surfaceflinger /system/bin/surfaceflinger
+    class core animation
+    user system
+    group graphics drmrpc readproc system
+    capabilities SYS_NICE
+    setenv TU_DEBUG sysmem
+    onrestart restart --only-if-running zygote
+    task_profiles HighPerformance
+
 on property:init.svc.vendor.umi_fod_surface=running
     stop vendor.umi_fod_surface
 
