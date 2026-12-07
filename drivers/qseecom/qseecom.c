@@ -9413,8 +9413,7 @@ exit_unreg_chrdev_region:
 
 static void qseecom_deinit_dev(void)
 {
-	kfree(qseecom.dev->dma_parms);
-	qseecom.dev->dma_parms = NULL;
+	/* Do not kfree(qseecom.dev->dma_parms): Linux 6.18 embeds dma_parms inside struct platform_device */
 	cdev_del(&qseecom.cdev);
 	device_destroy(qseecom.driver_class, qseecom.qseecom_device_no);
 	class_destroy(qseecom.driver_class);
@@ -9628,8 +9627,11 @@ static int qseecom_probe(struct platform_device *pdev)
 		goto exit_unregister_bridge;
 
 	rc = qseecom_init_control();
-	if (rc)
+	if (rc) {
+		if (rc == -ENODEV)
+			rc = -EPROBE_DEFER;
 		goto exit_deinit_dev;
+	}
 
 	rc = qseecom_parse_dt(pdev);
 	if (rc)
