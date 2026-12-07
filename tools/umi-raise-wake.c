@@ -19,6 +19,8 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/uinput.h>
+#include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -27,10 +29,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
 #define SENSOR_TYPE_XIAOMI_PICKUP 33171036
+#define SENSOR_TYPE_GYROSCOPE     4
+#define SENSOR_TYPE_LINEAR_ACCEL  10
+#define IMU_SOCK_PATH       "/data/local/tmp/antidizzy_imu.sock"
 #define SYSFS_BL_POWER      "/sys/class/backlight/panel0-backlight/bl_power"
 #define SYSFS_BL_BRIGHTNESS "/sys/class/backlight/panel0-backlight/brightness"
 #define LOG_FILE            "/data/local/tmp/umi-raise-wake.log"
@@ -66,11 +74,138 @@ typedef bool (*fn_isWakeUpSensor)(const ASensor *);
 typedef ASensorEventQueue *(*fn_createEventQueue)(ASensorManager *, ALooper *, int, void *, void *);
 typedef int (*fn_enableSensor)(ASensorEventQueue *, const ASensor *);
 typedef int (*fn_disableSensor)(ASensorEventQueue *, const ASensor *);
+typedef int (*fn_setEventRate)(ASensorEventQueue *, const ASensor *, int32_t);
+typedef const ASensor *(*fn_getDefaultSensor)(ASensorManager *, int);
 typedef ssize_t (*fn_getEvents)(ASensorEventQueue *, ASensorEvent *, size_t);
 typedef ALooper *(*fn_looperPrepare)(int);
 typedef int (*fn_looperPollOnce)(int, int *, int *, void **);
 
+struct imu_packet {
+	float ax;
+	float ay;
+	float az;
+	float gx;
+	float gy;
+	float gz;
+};
+
+struct imu_feeder_ctx {
+	ASensorManager *mgr;
+	fn_getDefaultSensor getDefault;
+	fn_createEventQueue createQ;
+	fn_enableSensor enableS;
+	fn_disableSensor disableS;
+	fn_setEventRate setRate;
+	fn_getEvents getEvents;
+	fn_looperPrepare looperPrep;
+	fn_looperPollOnce looperPoll;
+};
+
 static volatile sig_atomic_t g_running = 1;
+static void log_msg(const char *fmt, ...);
+
+static void *antidizzy_imu_thread(void *arg)
+{
+	struct imu_feeder_ctx *ctx = (struct imu_feeder_ctx *)arg;
+	const ASensor *linacc = ctx->getDefault ? ctx->getDefault(ctx->mgr, SENSOR_TYPE_LINEAR_ACCEL) : NULL;
+	const ASensor *gyro = ctx->getDefault ? ctx->getDefault(ctx->mgr, SENSOR_TYPE_GYROSCOPE) : NULL;
+
+	if (!linacc && !gyro) {
+		log_msg("antidizzy: neither linear_accel nor gyro found");
+		return NULL;
+	}
+
+	unlink(IMU_SOCK_PATH);
+	int srv = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (srv < 0)
+		return NULL;
+
+	struct sockaddr_un addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	strncpy(addr.sun_path, IMU_SOCK_PATH, sizeof(addr.sun_path) - 1);
+	if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(srv, 2) < 0) {
+		close(srv);
+		return NULL;
+	}
+	chmod(IMU_SOCK_PATH, 0666);
+	log_msg("antidizzy IMU socket ready (%s, linacc=%d gyro=%d)",
+		IMU_SOCK_PATH, linacc ? 1 : 0, gyro ? 1 : 0);
+
+	ALooper *looper = ctx->looperPrep(1);
+	ASensorEventQueue *q = ctx->createQ(ctx->mgr, looper, 2, NULL, NULL);
+	if (!q) {
+		close(srv);
+		return NULL;
+	}
+
+	while (g_running) {
+		int cli = accept(srv, NULL, NULL);
+		if (cli < 0) {
+			usleep(100000);
+			continue;
+		}
+		log_msg("antidizzy client connected -> enabling IMU @ 50Hz");
+		if (linacc) {
+			ctx->enableS(q, linacc);
+			if (ctx->setRate)
+				ctx->setRate(q, linacc, 20000);
+		}
+		if (gyro) {
+			ctx->enableS(q, gyro);
+			if (ctx->setRate)
+				ctx->setRate(q, gyro, 20000);
+		}
+
+		struct imu_packet pkt;
+		memset(&pkt, 0, sizeof(pkt));
+		while (g_running) {
+			int ident = ctx->looperPoll(100, NULL, NULL, NULL);
+			if (ident == 2) {
+				ASensorEvent ev[16];
+				ssize_t n;
+				bool dirty = false;
+				while ((n = ctx->getEvents(q, ev, 16)) > 0) {
+					for (ssize_t i = 0; i < n; i++) {
+						if (ev[i].type == SENSOR_TYPE_LINEAR_ACCEL) {
+							pkt.ax = ev[i].data[0];
+							pkt.ay = ev[i].data[1];
+							pkt.az = ev[i].data[2];
+							dirty = true;
+						} else if (ev[i].type == SENSOR_TYPE_GYROSCOPE) {
+							pkt.gx = ev[i].data[0];
+							pkt.gy = ev[i].data[1];
+							pkt.gz = ev[i].data[2];
+							dirty = true;
+						}
+					}
+				}
+				if (dirty) {
+					ssize_t w = send(cli, &pkt, sizeof(pkt), MSG_NOSIGNAL);
+					if (w != (ssize_t)sizeof(pkt))
+						break;
+				}
+			} else {
+				/* Check if client disconnected while idle */
+				struct pollfd p = { .fd = cli, .events = POLLIN | POLLHUP | POLLERR };
+				if (poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR)))
+					break;
+			}
+		}
+
+		if (linacc && ctx->disableS)
+			ctx->disableS(q, linacc);
+		if (gyro && ctx->disableS)
+			ctx->disableS(q, gyro);
+		close(cli);
+		log_msg("antidizzy client disconnected -> IMU disabled");
+	}
+
+	close(srv);
+	unlink(IMU_SOCK_PATH);
+	return NULL;
+}
+
 static int g_uinput_fd = -1;
 static FILE *g_log = NULL;
 
@@ -218,6 +353,8 @@ static int run_daemon(void)
 	fn_createEventQueue createQ = dlsym(lib, "ASensorManager_createEventQueue");
 	fn_enableSensor enableS = dlsym(lib, "ASensorEventQueue_enableSensor");
 	fn_disableSensor disableS = dlsym(lib, "ASensorEventQueue_disableSensor");
+	fn_setEventRate setRate = dlsym(lib, "ASensorEventQueue_setEventRate");
+	fn_getDefaultSensor getDefault = dlsym(lib, "ASensorManager_getDefaultSensor");
 	fn_getEvents getEvents = dlsym(lib, "ASensorEventQueue_getEvents");
 	fn_looperPrepare looperPrep = dlsym(lib, "ALooper_prepare");
 	fn_looperPollOnce looperPoll = dlsym(lib, "ALooper_pollOnce");
@@ -263,6 +400,20 @@ static int run_daemon(void)
 	log_msg("enabled pickup Wakeup sensor: rc=%d", rc);
 	if (rc < 0)
 		return 1;
+
+	static struct imu_feeder_ctx imu_ctx;
+	imu_ctx.mgr = mgr;
+	imu_ctx.getDefault = getDefault;
+	imu_ctx.createQ = createQ;
+	imu_ctx.enableS = enableS;
+	imu_ctx.disableS = disableS;
+	imu_ctx.setRate = setRate;
+	imu_ctx.getEvents = getEvents;
+	imu_ctx.looperPrep = looperPrep;
+	imu_ctx.looperPoll = looperPoll;
+	pthread_t imu_tid;
+	if (pthread_create(&imu_tid, NULL, antidizzy_imu_thread, &imu_ctx) == 0)
+		pthread_detach(imu_tid);
 
 	while (g_running) {
 		int ident = looperPoll(-1, NULL, NULL, NULL);

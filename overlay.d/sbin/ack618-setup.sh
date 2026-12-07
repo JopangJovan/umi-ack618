@@ -125,6 +125,10 @@ if [ -f /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so ] && [ -f /syst
   chcon --reference=/system/lib64/libumi_torch_compat.so /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so 2>/dev/null || true
   mount --bind /data/adb/modules/umi_cam_fix/libumi_torch_compat_618.so /system/lib64/libumi_torch_compat.so 2>>"$LOG"
 fi
+if [ -f /data/adb/modules/umi_cam_fix/sensors.antidizzy.so ] && [ -f /vendor/lib64/sensors.elliptic.so ]; then
+  chcon u:object_r:vendor_file:s0 /data/adb/modules/umi_cam_fix/sensors.antidizzy.so 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_cam_fix/sensors.antidizzy.so /vendor/lib64/sensors.elliptic.so 2>>"$LOG"
+fi
 # Expose /sys/class/leds/flashlight/brightness to cameraserver (libumi_torch_compat.so)
 # and attach switch2_trigger so cam_flash_off() turns it off cleanly
 echo switch2_trigger > /sys/class/leds/flashlight/trigger 2>/dev/null || true
