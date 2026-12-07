@@ -59,14 +59,14 @@ service ack618_raise_wake /data/adb/modules/umi_disable_fodbridge/umi-raise-wake
     seclabel u:r:init:s0
     disabled
 
-# Keep UBWC enabled globally for full app/UI performance, but disable UBWC in
-# SurfaceFlinger RenderEngine only to prevent CCU TRANSLATION GPU faults / soft reboots.
+# Keep UBWC enabled everywhere for smooth blur & apps; use flushall in
+# SurfaceFlinger RenderEngine to prevent stale CCU TRANSLATION GPU faults / soft reboots.
 service surfaceflinger /system/bin/surfaceflinger
     class core animation
     user system
     group graphics drmrpc readproc system
     capabilities SYS_NICE
-    setenv TU_DEBUG noubwc,unaligned_store
+    setenv TU_DEBUG flushall,unaligned_store
     onrestart restart --only-if-running zygote
     task_profiles HighPerformance
 
