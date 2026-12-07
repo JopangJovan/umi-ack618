@@ -9,7 +9,7 @@ on early-init
     setprop sys.use_memfd false
     setprop vendor.gralloc.disable_ubwc 1
     setprop debug.gralloc.gfx_ubwc_disable 1
-    export TU_DEBUG noubwc,unaligned_store
+    export TU_DEBUG unaligned_store
     setprop debug.renderengine.backend skiavkthreaded
     setprop debug.hwui.renderer skiavk
     setprop persist.graphics.egl angle
@@ -58,6 +58,17 @@ service ack618_raise_wake /data/adb/modules/umi_disable_fodbridge/umi-raise-wake
     group root system input
     seclabel u:r:init:s0
     disabled
+
+# Keep UBWC enabled globally for full app/UI performance, but disable UBWC in
+# SurfaceFlinger RenderEngine only to prevent CCU TRANSLATION GPU faults / soft reboots.
+service surfaceflinger /system/bin/surfaceflinger
+    class core animation
+    user system
+    group graphics drmrpc readproc system
+    capabilities SYS_NICE
+    setenv TU_DEBUG noubwc,unaligned_store
+    onrestart restart --only-if-running zygote
+    task_profiles HighPerformance
 
 on property:init.svc.vendor.umi_fod_surface=running
     stop vendor.umi_fod_surface
