@@ -69,6 +69,19 @@ if old_pm in s:
     s = s.replace(old_pm, new_pm, 1)
     print("Disabled M3 runtime autosuspend on MHI_CB_EE_MISSION_MODE")
 
+old_d3 = "\tpci_set_power_state(pdev, PCI_D3hot);"
+if "pci_d3cold_disable(pdev);" not in s:
+    old_probe = "\tpci_set_master(pdev);"
+    if old_probe in s:
+        s = s.replace(old_probe, old_probe + "\n\tpci_d3cold_disable(pdev);", 1)
+        print("Added pci_d3cold_disable(pdev) in mhi_pci_probe")
+
+old_dis = "\tpci_disable_device(pdev);"
+new_dis = "\tif (pci_is_enabled(pdev))\n\t\tpci_disable_device(pdev);"
+if old_dis in s and "if (pci_is_enabled(pdev))" not in s:
+    s = s.replace(old_dis, new_dis)
+    print("Guarded pci_disable_device(pdev) with pci_is_enabled()")
+
 pci_p.write_text(s)
 
 wwan_p = src_root / "drivers/net/wwan/mhi_wwan_ctrl.c"
