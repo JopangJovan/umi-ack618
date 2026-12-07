@@ -212,16 +212,16 @@ static void aw8697_hw_play_ram(struct aw8697_haptic *h, u32 wave_id)
 		wave_id = ((wave_id - 1) % h->ram_waves) + 1;
 
 	/*
-	 * Safe umi LRA boost range: BST_VOL 0x0c..0x13 (7.5V..8.5V) with
-	 * PEAKCUR_LIMIT = 0x60 (2.25A) in BSTCFG[7:5]. Higher boost voltages
-	 * (e.g. 0x1a = 10.1V) can trip PMIC VBAT UVLO/OCP and hard-reboot.
+	 * Crisp umi X-axis LRA SRAM click boost: BST_VOL 0x12..0x18 (8.5V..9.5V,
+	 * stock umi default 0x16/0x18) with PEAKCUR_LIMIT = 0x60 (2.25A) in
+	 * BSTCFG[7:5] so short clicks are punchy without tripping PMIC OCP/UVLO.
 	 */
 	if (h->vmax <= 0x1f && h->vmax >= 0x04)
-		bst_vol = clamp_t(u32, h->vmax, 0x0c, 0x13);
+		bst_vol = clamp_t(u32, h->vmax, 0x12, 0x18);
 	else if (h->vmax > 0x1f)
-		bst_vol = clamp_t(u32, h->vmax >> 2, 0x0c, 0x13);
+		bst_vol = clamp_t(u32, h->vmax >> 2, 0x12, 0x18);
 	else
-		bst_vol = 0x0c;
+		bst_vol = 0x16;
 
 	gain = clamp_t(u32, h->gain, 0x18, 0x80);
 
@@ -428,7 +428,7 @@ static ssize_t activate_store(struct device *dev, struct device_attribute *attr,
 	mutex_lock(&h->lock);
 	hrtimer_cancel(&h->timer);
 	if (val) {
-		if (h->activate_mode == 1) {
+		if (h->activate_mode == 1 || h->effect_id > 0 || h->duration <= 35) {
 			aw8697_ensure_ram_loaded(h);
 			if (h->ram_loaded)
 				aw8697_hw_play_ram(h, h->effect_id ? h->effect_id :
