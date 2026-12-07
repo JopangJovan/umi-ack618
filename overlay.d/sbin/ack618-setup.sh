@@ -228,11 +228,13 @@ if [ -f "$MODDIR/files/android.hardware.composer.hwc3-service.drm" ]; then
   chown system:graphics /data/vendor/display/hwc3 /data/vendor/display/hwc3/hwc3-drm
   chcon u:object_r:hal_graphics_composer_default_exec:s0 /data/vendor/display/hwc3/hwc3-drm
 fi
-cp /debug_ramdisk/run-hwc3.sh /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
-chmod 0755 /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
-chown system:graphics /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
-chcon u:object_r:hal_graphics_composer_default_exec:s0 /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
-mount --bind /data/vendor/display/hwc3/run-hwc3.sh /vendor/bin/hw/vendor.qti.hardware.display.composer-service 2>>"$LOG"
+if [ -x /data/vendor/display/hwc3/hwc3-drm ]; then
+  cp /debug_ramdisk/run-hwc3.sh /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
+  chmod 0755 /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
+  chown system:graphics /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
+  chcon u:object_r:hal_graphics_composer_default_exec:s0 /data/vendor/display/hwc3/run-hwc3.sh 2>>"$LOG"
+  mount --bind /data/vendor/display/hwc3/run-hwc3.sh /vendor/bin/hw/vendor.qti.hardware.display.composer-service 2>>"$LOG"
+fi
 
 cp /debug_ramdisk/sound_trigger.primary.kona.so /data/vendor/display/hwc3/sound_trigger.primary.kona.so 2>>"$LOG"
 chmod 0644 /data/vendor/display/hwc3/sound_trigger.primary.kona.so 2>>"$LOG"
