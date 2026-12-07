@@ -82,6 +82,39 @@ if old_dis in s and "if (pci_is_enabled(pdev))" not in s:
     s = s.replace(old_dis, new_dis)
     print("Guarded pci_disable_device(pdev) with pci_is_enabled()")
 
+# On umi SDX55M (17cb:0306), M3/D3cold resets the modem and blasts NETLINK wakeups
+# that abort s2idle deep sleep, leaving 0002:01:00.0 stuck in D3cold. Keep it in D0/M0
+# across system s2idle suspend/resume.
+old_susp = """static int __maybe_unused mhi_pci_suspend(struct device *dev)
+{
+\tstruct pci_dev *pdev = to_pci_dev(dev);
+\tstruct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);"""
+new_susp = """static int __maybe_unused mhi_pci_suspend(struct device *dev)
+{
+\tstruct pci_dev *pdev = to_pci_dev(dev);
+\tstruct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
+
+\tif (pdev->vendor == PCI_VENDOR_ID_QCOM && pdev->device == 0x0306)
+\t\treturn 0;"""
+if old_susp in s:
+    s = s.replace(old_susp, new_susp, 1)
+    print("Patched mhi_pci_suspend to keep SDX55M in M0/D0 across s2idle")
+
+old_res = """static int __maybe_unused mhi_pci_resume(struct device *dev)
+{
+\tstruct pci_dev *pdev = to_pci_dev(dev);
+\tstruct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);"""
+new_res = """static int __maybe_unused mhi_pci_resume(struct device *dev)
+{
+\tstruct pci_dev *pdev = to_pci_dev(dev);
+\tstruct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
+
+\tif (pdev->vendor == PCI_VENDOR_ID_QCOM && pdev->device == 0x0306)
+\t\treturn 0;"""
+if old_res in s:
+    s = s.replace(old_res, new_res, 1)
+    print("Patched mhi_pci_resume to keep SDX55M in M0/D0 across s2idle")
+
 pci_p.write_text(s)
 
 wwan_p = src_root / "drivers/net/wwan/mhi_wwan_ctrl.c"
