@@ -376,19 +376,4 @@ if [ -d /data/user/0/com.android.providers.media.module ]; then
   fi
 fi
 
-# Start umi-raise-wake hardware ADSP pickup daemon (after boot_completed)
-if [ -x /data/adb/modules/umi_disable_fodbridge/umi-raise-wake ]; then
-  (
-    i=0
-    while [ "$i" -lt 60 ] && [ "$(getprop sys.boot_completed)" != "1" ]; do
-      sleep 1
-      i=$((i + 1))
-    done
-    sleep 2
-    if ! ps -ef 2>/dev/null | grep -v grep | grep -q umi-raise-wake; then
-      nohup /data/adb/modules/umi_disable_fodbridge/umi-raise-wake </dev/null >/dev/null 2>&1 &
-    fi
-  ) &
-fi
-
 echo "DONE ro.hardware.egl=$(getprop ro.hardware.egl)" >> "$LOG"
