@@ -158,16 +158,7 @@
 	qcom,ice = <&ice>;
 };
 
-/* Remove PSCI rail/cluster power-collapse states while keeping cluster_pd alive for apps_rsc */
-&cpu_pd0 { /delete-property/ domain-idle-states; };
-&cpu_pd1 { /delete-property/ domain-idle-states; };
-&cpu_pd2 { /delete-property/ domain-idle-states; };
-&cpu_pd3 { /delete-property/ domain-idle-states; };
-&cpu_pd4 { /delete-property/ domain-idle-states; };
-&cpu_pd5 { /delete-property/ domain-idle-states; };
-&cpu_pd6 { /delete-property/ domain-idle-states; };
-&cpu_pd7 { /delete-property/ domain-idle-states; };
-&cluster_pd { /delete-property/ domain-idle-states; };
+/* Keep PSCI OSI CPU & cluster power-collapse idle states enabled for deep sleep (CXSD/AOSD) */
 
 &gpi_dma0 { status = "disabled"; };
 &gpi_dma2 { status = "disabled"; };
