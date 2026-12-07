@@ -25,7 +25,7 @@
 	chassis-type = "handset";
 
 	qcom,msm-id = <QCOM_ID_SM7150 0>;
-	qcom,board-id = <34 0>;
+	qcom,board-id = <0 0>;
 
 	aliases {
 		bluetooth0 = &bluetooth;

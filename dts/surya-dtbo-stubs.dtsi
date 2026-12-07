@@ -151,5 +151,6 @@
 		ufsphy_mem: stub-144 { reg = <144>; };
 		wcd934x_mclk_default: stub-145 { reg = <145>; };
 		wcd_intr_default: stub-146 { reg = <146>; };
+		pm6150_charger: stub-147 { reg = <147>; };
 	};
 };
