@@ -40,6 +40,11 @@ ln -sf /vendor/bt_firmware/image/htbtfw20.tlv /data/vendor/firmware/update/qca/h
 ln -sf /vendor/bt_firmware/image/htnv20.bin /data/vendor/firmware/update/qca/htnv20.bin
 touch /dev/wlan && chmod 0666 /dev/wlan
 setprop wlan.driver.status ok
+# Load wireless-regdb so cfg80211 exits country 00 PASSIVE-SCAN on 5 GHz UNII-1 (ch 36-48)
+for rf in regulatory.db regulatory.db.p7s; do
+  [ -f "/vendor/firmware/$rf" ] && [ ! -f "/data/vendor/firmware/update/$rf" ] && cp -f "/vendor/firmware/$rf" "/data/vendor/firmware/update/$rf" && chmod 0644 "/data/vendor/firmware/update/$rf"
+done
+[ -f /data/vendor/firmware/update/regulatory.db ] && iw reg reload 2>>"$LOG" || true
 
 # AW8697 haptic sysfs permissions for ColorOS 17 vibrator-service
 for node in activate duration gain vmax state index ram_vbat_comp activate_mode effect_id auto_boost seq loop rtp; do
