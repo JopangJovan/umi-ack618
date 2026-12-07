@@ -20,6 +20,54 @@ jobs:
           git clone --depth=1 https://gitlab.freedesktop.org/mesa/drm.git libdrm
           git clone --depth=1 https://gitlab.freedesktop.org/mesa/mesa.git mesa
 
+      - name: Patch Mesa Turnip for QCOM YUV (0x7FA30C04..0x7FA30C07) and YV12 chroma stride
+        run: |
+          python3 - << 'PYEOF'
+          from pathlib import Path
+
+          # 1. u_gralloc_internal.c: recognize QCOM vendor NV12/UBWC formats and YV12 YCbCr
+          p = Path("mesa/src/util/u_gralloc/u_gralloc_internal.c")
+          s = p.read_text()
+          old = "   {HAL_PIXEL_FORMAT_YV12, YCrCb, 1, DRM_FORMAT_YVU420},\n"
+          new = (
+              "   {HAL_PIXEL_FORMAT_YV12, YCrCb, 1, DRM_FORMAT_YVU420},\n"
+              "   {HAL_PIXEL_FORMAT_YV12, YCbCr, 1, DRM_FORMAT_YUV420},\n"
+              "   {0x7FA30C04, YCbCr, 2, DRM_FORMAT_NV12},\n"
+              "   {0x7FA30C05, YCbCr, 2, DRM_FORMAT_NV12},\n"
+              "   {0x7FA30C06, YCbCr, 2, DRM_FORMAT_NV12},\n"
+              "   {0x7FA30C07, YCbCr, 2, DRM_FORMAT_NV12},\n"
+          )
+          assert old in s, "droid_yuv_formats anchor not found"
+          p.write_text(s.replace(old, new, 1))
+
+          # 2. fd6_layout.c: do not hard-fail linear explicit_layout on 16-byte-aligned YV12 chroma pitch
+          p2 = Path("mesa/src/freedreno/fdl/fd6_layout.c")
+          s2 = p2.read_text()
+          old2 = (
+              "   if (explicit_layout) {\n"
+              "      offset = explicit_layout->offset;\n"
+              "      layout->pitch0 = explicit_layout->pitch;\n"
+              "      if (align(layout->pitch0, 1 << layout->pitchalign) != layout->pitch0)\n"
+              "         return false;\n"
+              "   }\n"
+          )
+          new2 = (
+              "   if (explicit_layout) {\n"
+              "      offset = explicit_layout->offset;\n"
+              "      layout->pitch0 = explicit_layout->pitch;\n"
+              "      if (align(layout->pitch0, 1 << layout->pitchalign) != layout->pitch0) {\n"
+              "         if (layout->tile_mode == TILE6_LINEAR)\n"
+              "            layout->pitch0 = align(layout->pitch0, 1 << layout->pitchalign);\n"
+              "         else\n"
+              "            return false;\n"
+              "      }\n"
+              "   }\n"
+          )
+          assert old2 in s2, "fd6_layout explicit_layout anchor not found"
+          p2.write_text(s2.replace(old2, new2, 1))
+          print("Patched u_gralloc_internal.c and fd6_layout.c successfully")
+          PYEOF
+
       - name: Download Android NDK r27c
         run: |
           wget -q https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
