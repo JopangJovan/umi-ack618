@@ -360,4 +360,31 @@ echo 60 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
 echo 0 > /proc/sys/vm/page-cluster 2>/dev/null || true
 echo 10 > /proc/sys/vm/stat_interval 2>/dev/null || true
 
+# Fix MediaProvider LevelDB ownership & corrupted backup cache (prevents FUSE crash-loop on Nekogram/media deletes)
+if [ -d /data/user/0/com.android.providers.media.module ]; then
+  MP_UID=$(stat -c %u /data/user/0/com.android.providers.media.module 2>/dev/null)
+  if [ -n "$MP_UID" ] && [ -d /data/media/0/.transforms/recovery ]; then
+    chown -R "$MP_UID:media_rw" /data/media/0/.transforms/recovery 2>/dev/null || true
+  fi
+  if [ -f /data/user/0/com.android.providers.media.module/files/backup/external_primary/LOG ] && \
+     [ ! -s /data/user/0/com.android.providers.media.module/files/backup/external_primary/LOG ]; then
+    rm -rf /data/user/0/com.android.providers.media.module/files/backup/* 2>/dev/null || true
+  fi
+fi
+
+# Start umi-raise-wake hardware ADSP pickup daemon (after boot_completed)
+if [ -x /data/adb/modules/umi_disable_fodbridge/umi-raise-wake ]; then
+  (
+    i=0
+    while [ "$i" -lt 60 ] && [ "$(getprop sys.boot_completed)" != "1" ]; do
+      sleep 1
+      i=$((i + 1))
+    done
+    sleep 2
+    if ! ps -ef 2>/dev/null | grep -v grep | grep -q umi-raise-wake; then
+      nohup /data/adb/modules/umi_disable_fodbridge/umi-raise-wake </dev/null >/dev/null 2>&1 &
+    fi
+  ) &
+fi
+
 echo "DONE ro.hardware.egl=$(getprop ro.hardware.egl)" >> "$LOG"
