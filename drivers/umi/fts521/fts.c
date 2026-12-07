@@ -2351,6 +2351,7 @@ static void fts_gesture_event_handler(struct fts_ts_info *info,
 		if (needCoords == 1)
 			readGestureCoords(event);
 
+		pm_wakeup_event(info->dev, 500);
 		fts_input_report_key(info, value);
 
 gesture_done:
@@ -2424,8 +2425,12 @@ static irqreturn_t fts_event_handler(int irq, void *ts_info)
 
 	event_dispatch_handler_t event_handler;
 
-	pm_wakeup_event(info->dev, jiffies_to_msecs(HZ));
-
+	/*
+	 * Do not call pm_wakeup_event() unconditionally here: entering gesture
+	 * mode emits a status FIFO event that would otherwise hold a 1s wakeup
+	 * source on 13-0049 and abort s2idle deep sleep. Wakeup events are now
+	 * signalled in fts_gesture_event_handler() only on real gestures.
+	 */
 	if (info->sensor_sleep) {
 		if (!wait_for_completion_timeout(&info->pm_resume_completion,
 						 msecs_to_jiffies(500))) {

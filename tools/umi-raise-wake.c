@@ -274,7 +274,7 @@ static int run_daemon(void)
 					log_msg("pickup event: type=%d val0=%.2f val1=%.2f screen_off=%d",
 						ev[i].type, ev[i].data[0], ev[i].data[1],
 						is_screen_off() ? 1 : 0);
-					if (is_screen_off() && is_raise_to_wake_enabled())
+					if (ev[i].data[0] == 1.0f && is_screen_off() && is_raise_to_wake_enabled())
 						wakeup_screen();
 				}
 			}
