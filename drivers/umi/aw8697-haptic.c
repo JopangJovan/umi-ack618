@@ -95,6 +95,8 @@ struct aw8697_haptic {
 	u32 effect_id;
 	u32 auto_boost;
 	u32 ram_waves;
+	u64 play_seq;
+	u64 stop_seq;
 	bool ram_loaded;
 	bool active;
 };
@@ -198,6 +200,7 @@ static void aw8697_ensure_ram_loaded(struct aw8697_haptic *h)
 static void aw8697_hw_play_ram(struct aw8697_haptic *h, u32 wave_id)
 {
 	u32 bst_vol, gain;
+	unsigned int sysint = 0;
 
 	aw8697_ensure_ram_loaded(h);
 	if (!h->ram_loaded)
@@ -208,17 +211,25 @@ static void aw8697_hw_play_ram(struct aw8697_haptic *h, u32 wave_id)
 	if (wave_id > h->ram_waves)
 		wave_id = ((wave_id - 1) % h->ram_waves) + 1;
 
-	/* Map vmax to AW8697 BSTCFG [4:0]: stock umi uses 0x0c..0x18 */
+	/*
+	 * Safe umi LRA boost range: BST_VOL 0x0c..0x13 (7.5V..8.5V) with
+	 * PEAKCUR_LIMIT = 0x60 (2.25A) in BSTCFG[7:5]. Higher boost voltages
+	 * (e.g. 0x1a = 10.1V) can trip PMIC VBAT UVLO/OCP and hard-reboot.
+	 */
 	if (h->vmax <= 0x1f && h->vmax >= 0x04)
-		bst_vol = h->vmax;
+		bst_vol = clamp_t(u32, h->vmax, 0x0c, 0x13);
 	else if (h->vmax > 0x1f)
-		bst_vol = clamp_t(u32, h->vmax >> 2, 0x0c, 0x1a);
+		bst_vol = clamp_t(u32, h->vmax >> 2, 0x0c, 0x13);
 	else
 		bst_vol = 0x0c;
 
 	gain = clamp_t(u32, h->gain, 0x18, 0x80);
 
-	regmap_write(h->regmap, AW8697_REG_GO, 0x00);
+	/* Per AW8697 datasheet: enter STANDBY cleanly before changing play mode */
+	aw8697_hw_stop(h);
+	regmap_read(h->regmap, AW8697_REG_SYSINT, &sysint);
+	usleep_range(1000, 1500);
+
 	regmap_update_bits(h->regmap, AW8697_REG_SYSCTRL,
 			   AW8697_SYSCTRL_RAMINIT_MASK |
 			   AW8697_SYSCTRL_PLAY_MODE_MASK |
@@ -229,7 +240,7 @@ static void aw8697_hw_play_ram(struct aw8697_haptic *h, u32 wave_id)
 			   AW8697_SYSCTRL_ACTIVE);
 
 	regmap_write(h->regmap, AW8697_REG_DATCTRL, 0x00);
-	regmap_write(h->regmap, AW8697_REG_BSTCFG, bst_vol);
+	regmap_write(h->regmap, AW8697_REG_BSTCFG, 0x60 | (bst_vol & 0x1f));
 	regmap_write(h->regmap, AW8697_REG_DATDBG, gain);
 	regmap_write(h->regmap, AW8697_REG_WAVSEQ1, wave_id & 0x7f);
 	regmap_write(h->regmap, AW8697_REG_WAVSEQ2, 0x00);
@@ -237,6 +248,7 @@ static void aw8697_hw_play_ram(struct aw8697_haptic *h, u32 wave_id)
 	regmap_write(h->regmap, AW8697_REG_MAIN_LOOP, 0x00);
 	regmap_write(h->regmap, AW8697_REG_GO, 0x01);
 
+	h->play_seq++;
 	h->active = true;
 	/* Safety auto-standby after waveform finishes */
 	hrtimer_start(&h->timer, ms_to_ktime(80), HRTIMER_MODE_REL);
@@ -245,6 +257,7 @@ static void aw8697_hw_play_ram(struct aw8697_haptic *h, u32 wave_id)
 static void aw8697_hw_play_cont(struct aw8697_haptic *h, u32 duration_ms)
 {
 	u32 drv_lvl;
+	unsigned int sysint = 0;
 
 	if (duration_ms == 0) {
 		aw8697_hw_stop(h);
@@ -257,8 +270,12 @@ static void aw8697_hw_play_cont(struct aw8697_haptic *h, u32 duration_ms)
 	drv_lvl = (h->gain * 0x36) / 0x80;
 	if (drv_lvl < 0x16)
 		drv_lvl = 0x16;
-	if (drv_lvl > 0x40)
-		drv_lvl = 0x40;
+	if (drv_lvl > 0x36)
+		drv_lvl = 0x36;
+
+	aw8697_hw_stop(h);
+	regmap_read(h->regmap, AW8697_REG_SYSINT, &sysint);
+	usleep_range(1000, 1500);
 
 	regmap_update_bits(h->regmap, AW8697_REG_SYSCTRL,
 			   AW8697_SYSCTRL_RAMINIT_MASK |
@@ -270,7 +287,7 @@ static void aw8697_hw_play_cont(struct aw8697_haptic *h, u32 duration_ms)
 			   AW8697_SYSCTRL_ACTIVE);
 
 	/* 170 Hz LRA preset from umi stock DT (vib_f0_pre = 0x06a4) */
-	regmap_write(h->regmap, AW8697_REG_BSTCFG, 0x0c);
+	regmap_write(h->regmap, AW8697_REG_BSTCFG, 0x60 | 0x0c);
 	regmap_write(h->regmap, AW8697_REG_F_PRE_H, 0x06);
 	regmap_write(h->regmap, AW8697_REG_F_PRE_L, 0xa4);
 	regmap_write(h->regmap, AW8697_REG_TD_H, 0x00);
@@ -283,6 +300,7 @@ static void aw8697_hw_play_cont(struct aw8697_haptic *h, u32 duration_ms)
 	regmap_write(h->regmap, AW8697_REG_DRV_LVL_OV, 0x32);
 	regmap_write(h->regmap, AW8697_REG_GO, 0x01);
 
+	h->play_seq++;
 	h->active = true;
 	hrtimer_start(&h->timer, ms_to_ktime(duration_ms), HRTIMER_MODE_REL);
 }
@@ -291,6 +309,7 @@ static enum hrtimer_restart aw8697_timer_cb(struct hrtimer *timer)
 {
 	struct aw8697_haptic *h = container_of(timer, struct aw8697_haptic, timer);
 
+	WRITE_ONCE(h->stop_seq, READ_ONCE(h->play_seq));
 	schedule_work(&h->stop_work);
 	return HRTIMER_NORESTART;
 }
@@ -300,7 +319,8 @@ static void aw8697_stop_work_fn(struct work_struct *work)
 	struct aw8697_haptic *h = container_of(work, struct aw8697_haptic, stop_work);
 
 	mutex_lock(&h->lock);
-	aw8697_hw_stop(h);
+	if (READ_ONCE(h->stop_seq) == h->play_seq)
+		aw8697_hw_stop(h);
 	mutex_unlock(&h->lock);
 }
 
@@ -408,7 +428,7 @@ static ssize_t activate_store(struct device *dev, struct device_attribute *attr,
 	mutex_lock(&h->lock);
 	hrtimer_cancel(&h->timer);
 	if (val) {
-		if (h->activate_mode == 1 || h->effect_id > 0) {
+		if (h->activate_mode == 1) {
 			aw8697_ensure_ram_loaded(h);
 			if (h->ram_loaded)
 				aw8697_hw_play_ram(h, h->effect_id ? h->effect_id :
