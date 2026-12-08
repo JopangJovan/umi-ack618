@@ -225,8 +225,23 @@ static binder_status_t panel_on_transact(AIBinder *binder, transaction_code_t co
 		p_writeInt32(out, rc);
 		return 0;
 	}
-	case TX_GET_PANEL_INFO:
-		return -22; /* STATUS_UNKNOWN_TRANSACTION */
+	case TX_GET_PANEL_INFO: {
+		int32_t feature_id = 0;
+		int32_t out_len = 0;
+		p_readInt32(in, &feature_id);
+		p_readInt32(in, &out_len);
+		if (out_len < 0)
+			out_len = 0;
+		if (out_len > 16)
+			out_len = 16;
+		log_msg("panel getInfo(id=0x%x/%d, len=%d) -> rc=-1", feature_id, feature_id, out_len);
+		p_writeInt32(out, 0); /* writeNoException */
+		p_writeInt32(out, -1); /* unsupported, no exception */
+		p_writeInt32(out, out_len);
+		for (int32_t i = 0; i < out_len; i++)
+			p_writeString(out, "", 0);
+		return 0;
+	}
 	case TX_GET_IFACE_VERSION:
 		p_writeInt32(out, 0);
 		p_writeInt32(out, PANEL_IFACE_VER);
@@ -236,7 +251,7 @@ static binder_status_t panel_on_transact(AIBinder *binder, transaction_code_t co
 		p_writeString(out, PANEL_IFACE_HASH, (int32_t)strlen(PANEL_IFACE_HASH));
 		return 0;
 	default:
-		return -22;
+		return -74; /* STATUS_UNKNOWN_TRANSACTION (-EBADMSG) */
 	}
 }
 
@@ -286,7 +301,7 @@ static binder_status_t touch_on_transact(AIBinder *binder, transaction_code_t co
 		p_writeString(out, TOUCH_IFACE_HASH, (int32_t)strlen(TOUCH_IFACE_HASH));
 		return 0;
 	default:
-		return -22;
+		return -74; /* STATUS_UNKNOWN_TRANSACTION (-EBADMSG) */
 	}
 }
 
