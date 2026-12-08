@@ -26,6 +26,7 @@ public class UmiFodLight {
     private static final int DIM_LAYER = Integer.MAX_VALUE - 1;
     private static final int POWER_MODE_OFF = 0;
     private static final int POWER_MODE_DOZE = 1;
+    private static final int POWER_MODE_NORMAL = 2;
     private static final int POWER_MODE_DOZE_SUSPEND = 3;
     private static final String FIFO_PATH = "/data/local/tmp/umi-fod-light.fifo";
     private static final String ACK_FIFO_PATH = "/data/local/tmp/umi-fod-ack.fifo";
@@ -197,13 +198,21 @@ public class UmiFodLight {
                     char cmd = line.charAt(0);
                     boolean isOn = (cmd == '1' || cmd == 'D');
                     if (cmd == 'D') {
-                        /* Wake SurfaceFlinger compositing into POWER_MODE_DOZE without waking Android */
-                        setPowerMode(POWER_MODE_DOZE);
+                        /* Wake SurfaceFlinger compositor into POWER_MODE_NORMAL and post a fresh
+                         * buffer so hwc3-drm flushes a real DRM atomic commit to the CMD-mode OLED. */
+                        setPowerMode(POWER_MODE_NORMAL);
+                        try {
+                            Object c2 = surfaceClass.getMethod("lockCanvas", rectClass).invoke(surface, new Object[]{null});
+                            canvasClass.getMethod("drawColor", int.class, pdModeClass).invoke(c2, 0, clearMode);
+                            canvasClass.getMethod("drawCircle", float.class, float.class, float.class, paintClass)
+                                    .invoke(c2, r, r, r - 1.0f, paint);
+                            surfaceClass.getMethod("unlockCanvasAndPost", canvasClass).invoke(surface, c2);
+                        } catch (Exception ignored) {}
                     }
                     Object tx = txClass.getDeclaredConstructor().newInstance();
                     if (isOn) {
                         txSetLayer.invoke(tx, dimSc, DIM_LAYER);
-                        txSetAlpha.invoke(tx, dimSc, cmd == 'D' ? 0.96f : calcDimAlpha());
+                        txSetAlpha.invoke(tx, dimSc, cmd == 'D' ? 0.98f : calcDimAlpha());
                         txShow.invoke(tx, dimSc);
                         txSetLayer.invoke(tx, sc, FOD_LAYER);
                         txShow.invoke(tx, sc);
@@ -220,6 +229,10 @@ public class UmiFodLight {
                         setPowerMode(POWER_MODE_DOZE_SUSPEND);
                     } else if (cmd == 'o') {
                         setPowerMode(POWER_MODE_OFF);
+                    }
+                    if (cmd == 'D' || cmd == 'd' || cmd == 'o') {
+                        System.out.println("cmd=" + cmd + " done");
+                        System.out.flush();
                     }
 
                     try (java.io.FileOutputStream ack = new java.io.FileOutputStream(ACK_FIFO_PATH)) {
