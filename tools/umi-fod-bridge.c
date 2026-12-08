@@ -154,6 +154,29 @@ static void clamp_doze_brightness(void)
 		write_sysfs_val(SYSFS_BL_BRIGHTNESS, "110");
 }
 
+static bool is_panel_powered_off(void)
+{
+	char buf[32] = {0};
+	int fd = open(SYSFS_BL_POWER, O_RDONLY);
+	if (fd >= 0) {
+		ssize_t n = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		if (n > 0 && atoi(buf) != 0)
+			return true;
+	}
+	if (!atomic_load(&g_in_doze)) {
+		fd = open(SYSFS_BL_BRIGHTNESS, O_RDONLY);
+		if (fd >= 0) {
+			memset(buf, 0, sizeof(buf));
+			ssize_t n = read(fd, buf, sizeof(buf) - 1);
+			close(fd);
+			if (n > 0 && atoi(buf) == 0)
+				return true;
+		}
+	}
+	return false;
+}
+
 static bool is_screen_off(void)
 {
 	if (atomic_load(&g_in_doze))
@@ -628,19 +651,26 @@ int main(void)
 						if (now_in_fod && !in_fod) {
 							in_fod = true;
 							atomic_store(&g_in_fod, true);
-							wakeup_screen();
-							if (atomic_load(&g_fod_active) && !is_screen_off()) {
+							if (atomic_load(&g_fod_active) && !is_panel_powered_off()) {
+								/* Panel is already powered on (Lockscreen or AOD/DOZE):
+								 * illuminate FOD directly without sending KEY_WAKEUP
+								 * for native Oppo/OnePlus-style screen-off/AOD unlock. */
 								pending_wake_hbm = false;
-								set_hbm_state(true, "evdev_fod_down");
+								set_hbm_state(true, atomic_load(&g_in_doze) ? "doze_fod_down" : "evdev_fod_down");
 							} else {
+								/* Panel is physically OFF (bl_power != 0): must wake panel first */
+								wakeup_screen();
 								pending_wake_hbm = true;
 							}
 						} else if (!now_in_fod && in_fod) {
 							in_fod = false;
 							pending_wake_hbm = false;
 							atomic_store(&g_in_fod, false);
-							if (atomic_load(&g_hbm_on))
+							if (atomic_load(&g_hbm_on)) {
 								set_hbm_state(false, "evdev_fod_up");
+								if (atomic_load(&g_in_doze))
+									clamp_doze_brightness();
+							}
 						}
 
 						/* AOD Doze DT2W: active touch while panel is in low-brightness Doze */
