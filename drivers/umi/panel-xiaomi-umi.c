@@ -119,6 +119,8 @@ struct mipi_dsi_device *dsi;
 	bool fod_hbm_enabled;
 	bool fod_conn_attr_created;
 	bool seamless_mode_switch;
+	bool aod_keep_on;
+	bool aod_suspended;
 	bool bl_delayed;
 	atomic_t bl_frame_done_seen;
 	struct delayed_work bl_delay_work;
@@ -672,6 +674,9 @@ static int umi_panel_prepare(struct drm_panel *panel)
 		return 0;
 	}
 
+	if (ctx->aod_suspended)
+		return 0;
+
 	WRITE_ONCE(ctx->bl_delayed, true);
 	atomic_set(&ctx->bl_frame_done_seen, 0);
 
@@ -738,6 +743,12 @@ static int umi_panel_enable(struct drm_panel *panel)
 		return 0;
 	}
 
+	if (ctx->aod_suspended) {
+		ctx->aod_suspended = false;
+		fts_umi_panel_notify(true);
+		return 0;
+	}
+
 	/*
 	 * Keep AMOLED emission off (DCS 0x51 = 0x0000 from on_seq) until DPU
 	 * finishes pushing Frame #1 + 1 TE scanout, avoiding uninitialized
@@ -766,6 +777,12 @@ static int umi_panel_disable(struct drm_panel *panel)
 		return 0;
 	}
 
+	if (READ_ONCE(ctx->aod_keep_on)) {
+		ctx->aod_suspended = true;
+		fts_umi_panel_notify(false);
+		return 0;
+	}
+
 	ctx->seamless_mode_switch = false;
 	WRITE_ONCE(ctx->bl_delayed, false);
 	cancel_delayed_work_sync(&ctx->bl_delay_work);
@@ -782,7 +799,7 @@ static int umi_panel_unprepare(struct drm_panel *panel)
 	if (ctx->cfg.no_init)
 		return 0;
 
-	if (ctx->seamless_mode_switch)
+	if (ctx->seamless_mode_switch || ctx->aod_suspended)
 		return 0;
 
 	WRITE_ONCE(ctx->bl_delayed, false);
@@ -1133,6 +1150,28 @@ static ssize_t fod_hbm_store(struct device *dev, struct device_attribute *attr,
 	ret = umi_panel_apply_fod_hbm(ctx, !!val);
 	return ret ? ret : count;
 }
+static ssize_t aod_keep_on_show(struct device *dev, struct device_attribute *attr,
+				char *buf)
+{
+	struct umi_panel *ctx = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", READ_ONCE(ctx->aod_keep_on) ? 1 : 0);
+}
+
+static ssize_t aod_keep_on_store(struct device *dev, struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	struct umi_panel *ctx = dev_get_drvdata(dev);
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+
+	WRITE_ONCE(ctx->aod_keep_on, !!val);
+	return count;
+}
+static DEVICE_ATTR(aod_keep_on, 0664, aod_keep_on_show, aod_keep_on_store);
+
 static DEVICE_ATTR(fod_hbm, 0664, fod_hbm_show, fod_hbm_store);
 
 static ssize_t fod_ui_ready_show(struct device *dev, struct device_attribute *attr,
@@ -1441,6 +1480,7 @@ static int umi_panel_probe(struct mipi_dsi_device *dsi)
 	device_create_file(&dsi->dev, &dev_attr_repower);
 	device_create_file(&dsi->dev, &dev_attr_dsi);
 	device_create_file(&dsi->dev, &dev_attr_fod_hbm);
+	device_create_file(&dsi->dev, &dev_attr_aod_keep_on);
 
 	return 0;
 }

@@ -49,6 +49,7 @@
 #define HBM_WATCHDOG_MS     4000
 
 #define SYSFS_FOD_UI_READY  "/sys/class/drm/card0-DSI-1/fod_ui_ready"
+#define SYSFS_AOD_KEEP_ON   "/sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/aod_keep_on"
 #define SYSFS_BL_POWER      "/sys/class/backlight/panel0-backlight/bl_power"
 #define SYSFS_BL_BRIGHTNESS "/sys/class/backlight/panel0-backlight/brightness"
 #define DEV_XIAOMI_TOUCH    "/dev/xiaomi-touch"
@@ -526,22 +527,29 @@ static void *hal_monitor_thread(void *arg)
 			} else if (strstr(line, "DisplayPowerController[display=0]")) {
 				if (strstr(line, "state = 4") ||
 				    strstr(line, "dozeScreenState=DOZE_SUSPEND")) {
-					if (atomic_exchange(&g_disp_state, DISP_DOZE_SUSPEND) != DISP_DOZE_SUSPEND)
+					if (atomic_exchange(&g_disp_state, DISP_DOZE_SUSPEND) != DISP_DOZE_SUSPEND) {
 						log_msg("DISPLAY -> DOZE_SUSPEND");
+						write_sysfs_val(SYSFS_AOD_KEEP_ON, "1");
+					}
 					clamp_doze_brightness();
 				} else if (strstr(line, "state = 3") ||
 					   strstr(line, "dozeScreenState=DOZE,")) {
-					if (atomic_exchange(&g_disp_state, DISP_DOZE) != DISP_DOZE)
+					if (atomic_exchange(&g_disp_state, DISP_DOZE) != DISP_DOZE) {
 						log_msg("DISPLAY -> DOZE");
+						write_sysfs_val(SYSFS_AOD_KEEP_ON, "1");
+					}
 				} else if (strstr(line, "policy=OFF") ||
 					   strstr(line, "state = 1")) {
-					if (atomic_exchange(&g_disp_state, DISP_OFF) != DISP_OFF)
+					if (atomic_exchange(&g_disp_state, DISP_OFF) != DISP_OFF) {
 						log_msg("DISPLAY -> OFF");
+						write_sysfs_val(SYSFS_AOD_KEEP_ON, "0");
+					}
 				} else if (strstr(line, "policy=BRIGHT") ||
 					   strstr(line, "policy=DIM") ||
 					   strstr(line, "state = 2")) {
 					if (atomic_exchange(&g_disp_state, DISP_ON) != DISP_ON) {
 						log_msg("DISPLAY -> ON");
+						write_sysfs_val(SYSFS_AOD_KEEP_ON, "0");
 						usleep(60000);
 						restore_on_brightness_if_clamped();
 					}

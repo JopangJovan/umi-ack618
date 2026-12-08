@@ -228,7 +228,8 @@ done
 chmod 0666 /sys/class/backlight/panel0-backlight/brightness \
            /sys/class/backlight/panel0-backlight/bl_power \
            /sys/class/drm/card0-DSI-1/fod_ui_ready \
-           /sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/fod_hbm 2>/dev/null || true
+           /sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/fod_hbm \
+           /sys/devices/platform/soc/ae00000.display-subsystem/ae94000.dsi/ae94000.dsi.0/aod_keep_on 2>/dev/null || true
 
 MODDIR=/data/adb/modules/umi_ack618_gfx
 mkdir -p /data/vendor/display/hwc3
