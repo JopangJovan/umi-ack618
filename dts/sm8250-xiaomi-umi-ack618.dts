@@ -165,8 +165,20 @@
 &qupv3_id_2 { status = "disabled"; };
 
 /* Xiaomi Mi 10 IR Blaster (ir-spi on QUP0 SE2 = spi2@988000, FIFO mode without gpi_dma0) */
+&qup_spi2_data_clk {
+	drive-strength = <6>;
+	bias-disable;
+};
+
+&qup_spi2_cs {
+	drive-strength = <6>;
+	bias-disable;
+};
+
 &spi2 {
 	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&qup_spi2_data_clk>, <&qup_spi2_cs>;
 	/delete-property/ dmas;
 	/delete-property/ dma-names;
 
