@@ -70,6 +70,7 @@ struct mt_slot {
 static volatile sig_atomic_t g_running = 1;
 static atomic_bool g_fod_active = false;
 static atomic_bool g_in_fod = false;
+static atomic_bool g_in_doze = false;
 static atomic_bool g_hbm_on = false;
 static atomic_int_fast64_t g_hbm_on_ts_ms = 0;
 
@@ -78,6 +79,7 @@ static FILE *g_log = NULL;
 
 static int64_t now_ms(void);
 static void log_msg(const char *fmt, ...);
+static int write_sysfs_val(const char *path, const char *val);
 
 static bool is_dt2w_enabled(void)
 {
@@ -133,8 +135,29 @@ static void wait_bl_settled(void)
 	}
 }
 
+static void clamp_doze_brightness(void)
+{
+	if (!atomic_load(&g_in_doze) || atomic_load(&g_hbm_on))
+		return;
+	char buf[32] = {0};
+	int fd = open(SYSFS_BL_BRIGHTNESS, O_RDONLY);
+	if (fd < 0)
+		return;
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return;
+	int br = atoi(buf);
+	/* Panoramic AOD requests OPlus DOZE-mode nit curve (~1567/2047 on linear panel).
+	 * Clamp to ~110/2047 (~5.4%) so AOD stays dim and comfortable. */
+	if (br > 160)
+		write_sysfs_val(SYSFS_BL_BRIGHTNESS, "110");
+}
+
 static bool is_screen_off(void)
 {
+	if (atomic_load(&g_in_doze))
+		return true;
 	char buf[32] = {0};
 	int fd = open(SYSFS_BL_POWER, O_RDONLY);
 	if (fd >= 0) {
@@ -401,6 +424,7 @@ static void *hal_monitor_thread(void *arg)
 			"\"[GF_HAL]:D\" "
 			"\"FodBridge:I\" "
 			"\"android.hardware.biometrics.fingerprint@2.1-service:D\" "
+			"\"DisplayPowerController[display=0]:D\" "
 			"2>/dev/null",
 			"r");
 		if (!fp) {
@@ -441,6 +465,22 @@ static void *hal_monitor_thread(void *arg)
 				 * (e.g. second finger touching/lifting outside the FOD area). */
 				if (atomic_load(&g_hbm_on) && !atomic_load(&g_in_fod))
 					set_hbm_state(false, "hal_finger_up");
+			} else if (strstr(line, "DisplayPowerController[display=0]")) {
+				if (strstr(line, "policy=DOZE") ||
+				    strstr(line, "state = 3") ||
+				    strstr(line, "state = 4")) {
+					if (!atomic_exchange(&g_in_doze, true))
+						log_msg("DISPLAY -> DOZE");
+					clamp_doze_brightness();
+				} else if (strstr(line, "policy=BRIGHT") ||
+					   strstr(line, "policy=DIM") ||
+					   strstr(line, "policy=OFF") ||
+					   strstr(line, "state = 2") ||
+					   strstr(line, "state = 1")) {
+					if (atomic_exchange(&g_in_doze, false))
+						log_msg("DISPLAY -> %s",
+							(strstr(line, "policy=OFF") || strstr(line, "state = 1")) ? "OFF" : "ON");
+				}
 			}
 		}
 
@@ -661,6 +701,10 @@ int main(void)
 			if (atomic_load(&g_in_fod) && atomic_load(&g_fod_active))
 				set_hbm_state(true, "screen_wake_fod_held");
 		}
+
+		/* Keep Panoramic AOD doze backlight dim on linear panel */
+		if (atomic_load(&g_in_doze) && !atomic_load(&g_hbm_on))
+			clamp_doze_brightness();
 
 		/* Safety watchdog: never leave OLED stuck in HBM */
 		if (atomic_load(&g_hbm_on)) {
