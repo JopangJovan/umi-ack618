@@ -39,52 +39,45 @@ public class UmiFodLight {
     private static void initDisplayPowerControl(Class<?> scClass) {
         try {
             Class<?> smClass = Class.forName("android.os.ServiceManager");
+            Class<?> ibinderClass = Class.forName("android.os.IBinder");
+            Class<?> parcelClass = Class.forName("android.os.Parcel");
             Method getSvc = smClass.getMethod("getService", String.class);
             Object sfBinder = getSvc.invoke(null, "SurfaceFlingerAIDL");
             if (sfBinder != null) {
-                Class<?> stubClass = Class.forName("android.gui.ISurfaceComposer$Stub");
-                sSfComposer = stubClass.getMethod("asInterface", Class.forName("android.os.IBinder"))
-                        .invoke(null, sfBinder);
-                if (sSfComposer != null) {
-                    Class<?> iface = sSfComposer.getClass();
-                    long physId = 0L;
-                    try {
-                        long[] ids = (long[]) iface.getMethod("getPhysicalDisplayIds").invoke(sSfComposer);
-                        if (ids != null && ids.length > 0)
-                            physId = ids[0];
-                    } catch (Exception ignored) {}
-                    try {
-                        sDisplayToken = iface.getMethod("getPhysicalDisplayToken", long.class)
-                                .invoke(sSfComposer, physId);
-                    } catch (Exception ignored) {}
-                    try {
-                        sSfSetPowerMode = iface.getMethod("setPowerMode",
-                                Class.forName("android.os.IBinder"), int.class);
-                    } catch (Exception ignored) {}
+                Method obtain = parcelClass.getMethod("obtain");
+                Method recycle = parcelClass.getMethod("recycle");
+                Method writeIface = parcelClass.getMethod("writeInterfaceToken", String.class);
+                Method writeLong = parcelClass.getMethod("writeLong", long.class);
+                Method readExc = parcelClass.getMethod("readException");
+                Method readBinder = parcelClass.getMethod("readStrongBinder");
+                Method transact = ibinderClass.getMethod("transact",
+                        int.class, parcelClass, parcelClass, int.class);
+
+                Object data = obtain.invoke(null);
+                Object reply = obtain.invoke(null);
+                try {
+                    writeIface.invoke(data, "android.gui.ISurfaceComposer");
+                    writeLong.invoke(data, 0L);
+                    /* Transaction 7 = getPhysicalDisplayToken(long physicalDisplayId) */
+                    transact.invoke(sfBinder, 7, data, reply, 0);
+                    readExc.invoke(reply);
+                    sDisplayToken = readBinder.invoke(reply);
+                } finally {
+                    recycle.invoke(data);
+                    recycle.invoke(reply);
                 }
             }
         } catch (Exception e) {
             System.out.println("SurfaceFlingerAIDL init: " + e);
         }
 
-        if (sDisplayToken == null) {
-            try {
-                sDisplayToken = scClass.getMethod("getInternalDisplayToken").invoke(null);
-            } catch (Exception ignored) {}
-        }
-        if (sDisplayToken == null) {
-            try {
-                sDisplayToken = scClass.getMethod("getPhysicalDisplayToken", long.class).invoke(null, 0L);
-            } catch (Exception ignored) {}
-        }
         try {
             sSetDisplayPowerMode = scClass.getMethod("setDisplayPowerMode",
                     Class.forName("android.os.IBinder"), int.class);
         } catch (Exception ignored) {}
 
         System.out.println("DisplayPowerControl: token=" + (sDisplayToken != null)
-                + " scPower=" + (sSetDisplayPowerMode != null)
-                + " sfPower=" + (sSfSetPowerMode != null));
+                + " scPower=" + (sSetDisplayPowerMode != null));
         System.out.flush();
     }
 

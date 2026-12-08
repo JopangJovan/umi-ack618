@@ -70,7 +70,8 @@ struct mt_slot {
 enum disp_state {
 	DISP_ON = 0,
 	DISP_DOZE = 1,
-	DISP_OFF = 2,
+	DISP_DOZE_SUSPEND = 2,
+	DISP_OFF = 3,
 };
 
 static volatile sig_atomic_t g_running = 1;
@@ -146,13 +147,13 @@ static void wait_bl_settled(void)
 
 static void clamp_doze_brightness(void)
 {
-	if (atomic_load(&g_disp_state) != DISP_DOZE || atomic_load(&g_hbm_on))
+	if (atomic_load(&g_disp_state) != DISP_DOZE_SUSPEND || atomic_load(&g_hbm_on))
 		return;
 	if (now_ms() - atomic_load(&g_last_wake_ms) < 1500)
 		return;
 	int br = read_bl_brightness();
 	/* Panoramic AOD requests OPlus DOZE-mode nit curve (~1567/2047 on linear panel).
-	 * Clamp to ~110/2047 (~5.4%) so AOD stays dim and comfortable. */
+	 * Clamp to ~110/2047 (~5.4%) ONLY while settled in DOZE_SUSPEND. */
 	if (br > 160)
 		write_sysfs_val(SYSFS_BL_BRIGHTNESS, "110");
 }
@@ -348,7 +349,7 @@ static void set_hbm_state(bool enable, const char *reason)
 	if (enable) {
 		int st = atomic_load(&g_disp_state);
 		int origin = 0;
-		if (st == DISP_DOZE)
+		if (st == DISP_DOZE || st == DISP_DOZE_SUSPEND)
 			origin = 1;
 		else if (st == DISP_OFF || is_panel_powered_off())
 			origin = 2;
@@ -504,12 +505,15 @@ static void *hal_monitor_thread(void *arg)
 				if (atomic_load(&g_hbm_on) && !atomic_load(&g_in_fod))
 					set_hbm_state(false, "hal_finger_up");
 			} else if (strstr(line, "DisplayPowerController[display=0]")) {
-				if (strstr(line, "policy=DOZE") ||
-				    strstr(line, "state = 3") ||
-				    strstr(line, "state = 4")) {
+				if (strstr(line, "state = 4") ||
+				    strstr(line, "dozeScreenState=DOZE_SUSPEND")) {
+					if (atomic_exchange(&g_disp_state, DISP_DOZE_SUSPEND) != DISP_DOZE_SUSPEND)
+						log_msg("DISPLAY -> DOZE_SUSPEND");
+					clamp_doze_brightness();
+				} else if (strstr(line, "state = 3") ||
+					   strstr(line, "dozeScreenState=DOZE,")) {
 					if (atomic_exchange(&g_disp_state, DISP_DOZE) != DISP_DOZE)
 						log_msg("DISPLAY -> DOZE");
-					clamp_doze_brightness();
 				} else if (strstr(line, "policy=OFF") ||
 					   strstr(line, "state = 1")) {
 					if (atomic_exchange(&g_disp_state, DISP_OFF) != DISP_OFF)
@@ -676,7 +680,7 @@ int main(void)
 								pending_wake_hbm = false;
 								int st = atomic_load(&g_disp_state);
 								set_hbm_state(true, st == DISP_ON ? "evdev_fod_down"
-										: (st == DISP_DOZE ? "doze_fod_down" : "off_fod_down"));
+										: (st == DISP_OFF ? "off_fod_down" : "doze_fod_down"));
 							}
 						} else if (!now_in_fod && in_fod) {
 							in_fod = false;
@@ -684,7 +688,7 @@ int main(void)
 							atomic_store(&g_in_fod, false);
 							if (atomic_load(&g_hbm_on)) {
 								set_hbm_state(false, "evdev_fod_up");
-								if (atomic_load(&g_disp_state) == DISP_DOZE)
+								if (atomic_load(&g_disp_state) == DISP_DOZE_SUSPEND)
 									clamp_doze_brightness();
 							}
 						}
@@ -755,7 +759,7 @@ int main(void)
 				atomic_store(&g_saved_on_bl, br);
 			else if (br == 110)
 				restore_on_brightness_if_clamped();
-		} else if (atomic_load(&g_disp_state) == DISP_DOZE && !atomic_load(&g_hbm_on)) {
+		} else if (atomic_load(&g_disp_state) == DISP_DOZE_SUSPEND && !atomic_load(&g_hbm_on)) {
 			clamp_doze_brightness();
 		}
 
