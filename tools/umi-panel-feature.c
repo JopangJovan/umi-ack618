@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * umi-panel-feature — Lightweight AIDL bridge for
- * vendor.oplus.hardware.displaypanelfeature.IDisplayPanelFeature/default
- * on Xiaomi Mi 10 (umi) running ColorOS 17.
+ * umi-panel-feature — Lightweight AIDL bridge for:
+ *   1. vendor.oplus.hardware.displaypanelfeature.IDisplayPanelFeature/default
+ *      - 0xd9 (217): Panoramic AOD + All-Day Panoramic AOD (0x0c)
+ *      - 0xd3 (211): UDFPS type 0x410 (Local HBM / no OnScreenFingerprintDimLayer)
+ *      - 0xb3 (179): Color calibration support (1)
+ *      - 0x16 (22), 7, 20, 28, 192, 195, 213: AOD/HBM feature acks
+ *   2. vendor.oplus.hardware.touch.IOplusTouch/default
+ *      - Node 2 (TOUCH_NODE_COORDINATE): reports single-tap gesture coords
+ *        so KEYCODE_F4 (134) wakes ColorOS's native OnScreenFingerprintIcon on AOD.
  *
- * ColorOS SystemUI SmoothTransitionController queries feature ID 0xd9 (217)
- * from IDisplayPanelFeature/default to determine whether the panel supports:
- *   bit 0 (0x1): smooth doze without panel-off (!gotoDozeWithOff)
- *   bit 1 (0x2): smooth AOD transition (isSupportSmoothTransition)
- *   bit 2 (0x4): Panoramic AOD (isSupportPanoramicByPanelFeature)
- *   bit 3 (0x8): All-Day Panoramic AOD (isSupportPanoramicAllDayByPanelFeature)
- *
- * Without this service, SmoothTransitionController disables Panoramic AOD and
- * forces oplus_keyguard_panoramic_aod_support=0.
+ * Reference: MiOplusFingerprint-rs (hoshikv).
  */
 
 #define _GNU_SOURCE
@@ -28,31 +26,60 @@
 #include <time.h>
 #include <unistd.h>
 
-#define SERVICE_NAME "vendor.oplus.hardware.displaypanelfeature.IDisplayPanelFeature/default"
-#define DESCRIPTOR   "vendor.oplus.hardware.displaypanelfeature.IDisplayPanelFeature"
-#define IFACE_HASH   "86d5512f98a34fe15c70d7bb459d3f7e853bcde3"
-#define IFACE_VER    1
+#define PANEL_SERVICE_NAME "vendor.oplus.hardware.displaypanelfeature.IDisplayPanelFeature/default"
+#define PANEL_DESCRIPTOR   "vendor.oplus.hardware.displaypanelfeature.IDisplayPanelFeature"
+#define PANEL_IFACE_HASH   "86d5512f98a34fe15c70d7bb459d3f7e853bcde3"
+#define PANEL_IFACE_VER    1
+
+#define TOUCH_SERVICE_NAME "vendor.oplus.hardware.touch.IOplusTouch/default"
+#define TOUCH_DESCRIPTOR   "vendor.oplus.hardware.touch.IOplusTouch"
+#define TOUCH_IFACE_HASH   "ef41c5fab372bb5ad6a417f606845c87cf0e9b17"
+#define TOUCH_IFACE_VER    2
 
 #define TX_GET_FEATURE_VALUE 1
 #define TX_SET_FEATURE_VALUE 2
 #define TX_GET_PANEL_INFO    3
+
+#define TOUCH_TX_INITIALIZE            1
+#define TOUCH_TX_IS_NODE_SUPPORT       2
+#define TOUCH_TX_READ_NODE_FILE        3
+#define TOUCH_TX_WRITE_NODE_FILE       4
+#define TOUCH_TX_WRITE_BT_INFO         5
+#define TOUCH_TX_WRITE_NODE_FILE_ONEWAY 6
+#define TOUCH_TX_NOTIFY_CLIENT         7
+#define TOUCH_TX_REGISTER_CALLBACK     8
+#define TOUCH_TX_UNREGISTER_CALLBACK   9
+
+#define TOUCH_NODE_COORDINATE 2
+#define TOUCH_SINGLE_TAP_COORDS "16,500:500,500:500,500:500,500:500,500:500,500:500,0"
+
 #define TX_GET_IFACE_HASH    0x00fffffe
 #define TX_GET_IFACE_VERSION 0x00ffffff
 
-#define FEATURE_PANORAMIC_AOD 0xd9 /* 217 */
+#define FEATURE_AOD_LIGHT         7
+#define FEATURE_AOD_STATE_QUERY   20
+#define FEATURE_HBM_CONTROL       22   /* 0x16 */
+#define FEATURE_AOD_COMPAT        28
+#define FEATURE_COLOR_CALIBRATION 179  /* 0xb3 */
+#define FEATURE_AOD_AREA          192
+#define FEATURE_DOZE_STATE        195
+#define FEATURE_UDFPS_TYPE        211  /* 0xd3 */
+#define FEATURE_FAKE_AOD          213
+#define FEATURE_PANORAMIC_AOD     217  /* 0xd9 */
+
+#define UDFPS_TYPE_VALUE          0x410
 /*
- * Bit 0 (0x1): !gotoDozeWithOff   -> keep 0 so panel properly enters sleep/doze (preserves DT2W & low doze brightness)
- * Bit 1 (0x2): smoothTransition   -> keep 0 (requires OPlus LTPO hardware smooth-doze ramp)
+ * Bit 0 (0x1): !gotoDozeWithOff -> keep 0 so panel properly enters sleep/doze
+ * Bit 1 (0x2): smoothTransition -> keep 0 (requires OPlus LTPO smooth-doze ramp)
  * Bit 2 (0x4): panoramic AOD
  * Bit 3 (0x8): panoramic AOD all-day
  */
-#define PANORAMIC_AOD_MASK    0x0c
+#define PANORAMIC_AOD_MASK        0x0c
 
 #define LOG_FILE "/data/local/tmp/umi-panel-feature.log"
 
 typedef int32_t binder_status_t;
 typedef uint32_t transaction_code_t;
-typedef uint32_t binder_flags_t;
 typedef struct AIBinder AIBinder;
 typedef struct AIBinder_Class AIBinder_Class;
 typedef struct AParcel AParcel;
@@ -114,8 +141,8 @@ static void on_destroy(void *userData)
 	(void)userData;
 }
 
-static binder_status_t on_transact(AIBinder *binder, transaction_code_t code,
-				   const AParcel *in, AParcel *out)
+static binder_status_t panel_on_transact(AIBinder *binder, transaction_code_t code,
+					 const AParcel *in, AParcel *out)
 {
 	(void)binder;
 
@@ -125,10 +152,6 @@ static binder_status_t on_transact(AIBinder *binder, transaction_code_t code,
 		int32_t out_len = 0;
 		p_readInt32(in, &feature_id);
 		p_readInt32(in, &out_len);
-		if (feature_id != FEATURE_PANORAMIC_AOD) {
-			/* Reject non-AOD queries so FOD/dimlayer keeps its default path */
-			return -22; /* STATUS_UNKNOWN_TRANSACTION */
-		}
 		if (out_len < 0)
 			out_len = 0;
 		if (out_len > 32)
@@ -136,40 +159,134 @@ static binder_status_t on_transact(AIBinder *binder, transaction_code_t code,
 
 		int32_t buf[32];
 		memset(buf, 0, sizeof(buf));
-		if (out_len >= 1)
-			buf[0] = PANORAMIC_AOD_MASK;
+		int32_t rc = 0;
 
-		log_msg("getDisplayPanelFeatureValue(id=0x%x/%d, len=%d) -> val0=0x%x",
-			feature_id, feature_id, out_len, out_len > 0 ? buf[0] : 0);
+		switch (feature_id) {
+		case FEATURE_UDFPS_TYPE:
+			if (out_len < 1)
+				out_len = 1;
+			buf[0] = UDFPS_TYPE_VALUE;
+			break;
+		case FEATURE_COLOR_CALIBRATION:
+			if (out_len >= 1)
+				buf[0] = 1;
+			else
+				rc = -1;
+			break;
+		case FEATURE_PANORAMIC_AOD:
+			if (out_len < 1)
+				out_len = 1;
+			buf[0] = PANORAMIC_AOD_MASK;
+			break;
+		case FEATURE_AOD_STATE_QUERY:
+			if (out_len < 1)
+				out_len = 1;
+			break;
+		default:
+			rc = -1;
+			break;
+		}
+
+		log_msg("panel get(id=0x%x/%d, len=%d) -> rc=%d val0=0x%x",
+			feature_id, feature_id, out_len, rc, out_len > 0 ? buf[0] : 0);
 
 		p_writeInt32(out, 0); /* writeNoException */
-		p_writeInt32(out, 0); /* return 0 (OK) */
+		p_writeInt32(out, rc);
 		p_writeInt32Array(out, buf, out_len);
 		return 0;
 	}
 	case TX_SET_FEATURE_VALUE: {
 		int32_t feature_id = 0;
+		int32_t arr_len = 0;
+		int32_t val0 = -1;
 		p_readInt32(in, &feature_id);
-		if (feature_id != FEATURE_PANORAMIC_AOD)
-			return -22; /* STATUS_UNKNOWN_TRANSACTION */
-		log_msg("setDisplayPanelFeatureValue(id=0x%x/%d) -> OK", feature_id, feature_id);
+		p_readInt32(in, &arr_len);
+		if (arr_len >= 1)
+			p_readInt32(in, &val0);
+
+		int32_t rc = -1;
+		switch (feature_id) {
+		case FEATURE_HBM_CONTROL:
+		case FEATURE_AOD_COMPAT:
+		case FEATURE_PANORAMIC_AOD:
+		case FEATURE_AOD_LIGHT:
+		case FEATURE_DOZE_STATE:
+		case FEATURE_AOD_AREA:
+		case FEATURE_FAKE_AOD:
+			rc = 0;
+			break;
+		default:
+			rc = -1;
+			break;
+		}
+
+		log_msg("panel set(id=0x%x/%d, val=%d) -> rc=%d", feature_id, feature_id, val0, rc);
 		p_writeInt32(out, 0); /* writeNoException */
-		p_writeInt32(out, 0); /* return 0 (OK) */
+		p_writeInt32(out, rc);
 		return 0;
 	}
 	case TX_GET_PANEL_INFO:
 		return -22; /* STATUS_UNKNOWN_TRANSACTION */
 	case TX_GET_IFACE_VERSION:
 		p_writeInt32(out, 0);
-		p_writeInt32(out, IFACE_VER);
+		p_writeInt32(out, PANEL_IFACE_VER);
 		return 0;
 	case TX_GET_IFACE_HASH:
 		p_writeInt32(out, 0);
-		p_writeString(out, IFACE_HASH, (int32_t)strlen(IFACE_HASH));
+		p_writeString(out, PANEL_IFACE_HASH, (int32_t)strlen(PANEL_IFACE_HASH));
 		return 0;
 	default:
-		log_msg("unknown transaction code=0x%x", code);
-		return -22; /* STATUS_UNKNOWN_TRANSACTION */
+		return -22;
+	}
+}
+
+static binder_status_t touch_on_transact(AIBinder *binder, transaction_code_t code,
+					 const AParcel *in, AParcel *out)
+{
+	(void)binder;
+
+	switch (code) {
+	case TOUCH_TX_INITIALIZE:
+	case TOUCH_TX_WRITE_NODE_FILE:
+	case TOUCH_TX_WRITE_BT_INFO:
+	case TOUCH_TX_NOTIFY_CLIENT:
+	case TOUCH_TX_REGISTER_CALLBACK:
+	case TOUCH_TX_UNREGISTER_CALLBACK:
+		p_writeInt32(out, 0);
+		p_writeInt32(out, 0);
+		return 0;
+	case TOUCH_TX_WRITE_NODE_FILE_ONEWAY:
+		return 0;
+	case TOUCH_TX_IS_NODE_SUPPORT: {
+		int32_t dev_id = 0, node_flag = 0;
+		p_readInt32(in, &dev_id);
+		p_readInt32(in, &node_flag);
+		int32_t supported = (node_flag == TOUCH_NODE_COORDINATE) ? 1 : 0;
+		log_msg("touch isNodeSupport(dev=%d, node=%d) -> %d", dev_id, node_flag, supported);
+		p_writeInt32(out, 0);
+		p_writeInt32(out, supported);
+		return 0;
+	}
+	case TOUCH_TX_READ_NODE_FILE: {
+		int32_t dev_id = 0, node_flag = 0;
+		p_readInt32(in, &dev_id);
+		p_readInt32(in, &node_flag);
+		const char *val = (node_flag == TOUCH_NODE_COORDINATE) ? TOUCH_SINGLE_TAP_COORDS : "";
+		log_msg("touch readNodeFile(dev=%d, node=%d) -> %s", dev_id, node_flag, val);
+		p_writeInt32(out, 0);
+		p_writeString(out, val, (int32_t)strlen(val));
+		return 0;
+	}
+	case TX_GET_IFACE_VERSION:
+		p_writeInt32(out, 0);
+		p_writeInt32(out, TOUCH_IFACE_VER);
+		return 0;
+	case TX_GET_IFACE_HASH:
+		p_writeInt32(out, 0);
+		p_writeString(out, TOUCH_IFACE_HASH, (int32_t)strlen(TOUCH_IFACE_HASH));
+		return 0;
+	default:
+		return -22;
 	}
 }
 
@@ -201,33 +318,37 @@ static int run_service(void)
 		return 1;
 	}
 
-	AIBinder_Class *clazz = p_define(DESCRIPTOR, on_create, on_destroy, on_transact);
-	if (!clazz) {
+	AIBinder_Class *panel_cls = p_define(PANEL_DESCRIPTOR, on_create, on_destroy, panel_on_transact);
+	AIBinder_Class *touch_cls = p_define(TOUCH_DESCRIPTOR, on_create, on_destroy, touch_on_transact);
+	if (!panel_cls || !touch_cls) {
 		log_msg("AIBinder_Class_define failed");
 		return 1;
 	}
 
-	AIBinder *binder = p_new(clazz, NULL);
-	if (!binder) {
+	AIBinder *panel_b = p_new(panel_cls, NULL);
+	AIBinder *touch_b = p_new(touch_cls, NULL);
+	if (!panel_b || !touch_b) {
 		log_msg("AIBinder_new failed");
 		return 1;
 	}
 
-	/* Retry addService in case servicemanager is still coming up at boot */
 	binder_status_t st = -1;
 	for (int attempt = 0; attempt < 30; attempt++) {
-		st = p_addService(binder, SERVICE_NAME);
+		st = p_addService(panel_b, PANEL_SERVICE_NAME);
 		if (st == 0)
 			break;
-		log_msg("AServiceManager_addService failed (st=%d), retry %d", st, attempt);
+		log_msg("addService(%s) failed (st=%d), retry %d", PANEL_SERVICE_NAME, st, attempt);
 		usleep(500000);
 	}
 	if (st != 0) {
-		log_msg("giving up addService (st=%d)", st);
+		log_msg("giving up addService(%s) (st=%d)", PANEL_SERVICE_NAME, st);
 		return 1;
 	}
+	log_msg("registered %s (udfps=0x%x panoramic=0x%x)", PANEL_SERVICE_NAME, UDFPS_TYPE_VALUE, PANORAMIC_AOD_MASK);
 
-	log_msg("registered %s (panoramic mask=0x%x)", SERVICE_NAME, PANORAMIC_AOD_MASK);
+	binder_status_t tst = p_addService(touch_b, TOUCH_SERVICE_NAME);
+	log_msg("registered %s (st=%d)", TOUCH_SERVICE_NAME, tst);
+
 	if (p_startPool)
 		p_startPool();
 	p_joinPool();

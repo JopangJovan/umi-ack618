@@ -214,6 +214,7 @@ static void init_uinput_wakeup(void)
 	ioctl(fd, UI_SET_EVBIT, EV_KEY);
 	ioctl(fd, UI_SET_KEYBIT, KEY_WAKEUP);
 	ioctl(fd, UI_SET_KEYBIT, KEY_SLEEP);
+	ioctl(fd, UI_SET_KEYBIT, KEY_F4);
 
 	struct uinput_setup usetup;
 	memset(&usetup, 0, sizeof(usetup));
@@ -252,6 +253,25 @@ static void wakeup_screen(void)
 	} else {
 		int rc = system("/system/bin/input keyevent 224 >/dev/null 2>&1 &");
 		log_msg("FOD touch -> input keyevent 224 (rc=%d)", rc);
+	}
+}
+
+static void send_aod_tap_f4(void)
+{
+	static int64_t last_f4_ms = 0;
+	int64_t now = now_ms();
+	if (now - last_f4_ms < 350)
+		return;
+	last_f4_ms = now;
+	if (g_uinput_fd >= 0) {
+		struct input_event ev[4];
+		memset(ev, 0, sizeof(ev));
+		ev[0].type = EV_KEY; ev[0].code = KEY_F4; ev[0].value = 1;
+		ev[1].type = EV_SYN; ev[1].code = SYN_REPORT; ev[1].value = 0;
+		ev[2].type = EV_KEY; ev[2].code = KEY_F4; ev[2].value = 0;
+		ev[3].type = EV_SYN; ev[3].code = SYN_REPORT; ev[3].value = 0;
+		ssize_t n = write(g_uinput_fd, ev, sizeof(ev));
+		log_msg("AOD touch -> uinput KEY_F4 (bytes=%zd)", n);
 	}
 }
 
@@ -673,10 +693,21 @@ int main(void)
 						if (now_in_fod && !in_fod) {
 							in_fod = true;
 							atomic_store(&g_in_fod, true);
-							if (atomic_load(&g_fod_active) && !is_screen_off()) {
+							int st = atomic_load(&g_disp_state);
+							if (atomic_load(&g_fod_active) && st == DISP_ON && !is_screen_off()) {
 								pending_wake_hbm = false;
 								set_hbm_state(true, "evdev_fod_down");
+							} else if (atomic_load(&g_fod_active) &&
+								   (st == DISP_DOZE || st == DISP_DOZE_SUSPEND)) {
+								/* Native ColorOS AOD FOD: send KEY_F4 (134) so OplusBlackScreenGesture
+								 * reads IOplusTouch single-tap and wakes OnScreenFingerprintIcon +
+								 * active AOD scanout without KEY_WAKEUP! */
+								pending_wake_hbm = false;
+								send_aod_tap_f4();
+								usleep(35000);
+								set_hbm_state(true, "aod_fod_down");
 							} else {
+								/* Panel completely OFF: wake first */
 								wakeup_screen();
 								pending_wake_hbm = true;
 							}
@@ -727,6 +758,9 @@ int main(void)
 									wakeup_screen();
 									last_tap_up_ms = 0;
 								} else {
+									/* Single tap on AOD wakes native OnScreenFingerprintIcon via KEY_F4 */
+									if (atomic_load(&g_disp_state) == DISP_DOZE_SUSPEND)
+										send_aod_tap_f4();
 									last_tap_up_ms = now;
 									last_tap_x = tap_last_x;
 									last_tap_y = tap_last_y;
