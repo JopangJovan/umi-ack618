@@ -68,6 +68,15 @@ service ack618_vibratorfeature /vendor/bin/hw/vibrator-service
     group system
     setenv VIBRATOR_SERVICE_NAME android.hardware.vibrator.IVibrator/vibratorfeature
 
+# Expose vendor.oplus.hardware.displaypanelfeature.IDisplayPanelFeature/default
+# before SystemUI starts so ColorOS SmoothTransitionController unlocks
+# Panoramic AOD + All-Day Panoramic AOD natively (harmless on non-ColorOS ROMs).
+service ack618_panel_feature /data/adb/modules/umi_disable_fodbridge/umi-panel-feature
+    class hal
+    user root
+    group root
+    seclabel u:r:init:s0
+
 # Keep UBWC + GMEM enabled globally for apps/games, and keep UBWC enabled in
 # SurfaceFlinger (no noubwc lag), but force sysmem in SurfaceFlinger only to
 # bypass GMEM CCU tile load/store (fixes source=CCU TRANSLATION GPU faults).
