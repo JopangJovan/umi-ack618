@@ -213,6 +213,19 @@ if [ -f /data/vendor/firmware/update/qcom/sdx55m/sbl1.mbn ] && [ -e /sys/bus/pci
     echo on > /sys/bus/pci/devices/0002:01:00.0/power/control 2>/dev/null || true
     echo on > /sys/bus/pci/devices/0002:00:00.0/power/control 2>/dev/null || true
     [ -c /dev/wwan0firehose0 ] && ln -sf /dev/wwan0firehose0 /dev/mhi_pipe_10
+    # Rename mainline mhi_net IP_HW0 (mhi_hwip0) -> rmnet_mhi0 and bring UP before netmgrd starts
+    # so netmgrd attaches rmnet_data0..7 and SDX55M never crashes with SDES on LTE/5G EPS attach.
+    j=0
+    while [ "$j" -lt 20 ] && [ ! -d /sys/class/net/mhi_hwip0 ]; do
+      sleep 0.2
+      j=$((j + 1))
+    done
+    if [ -d /sys/class/net/mhi_hwip0 ]; then
+      ip link set mhi_hwip0 down 2>>"$LOG" || true
+      ip link set mhi_hwip0 name rmnet_mhi0 2>>"$LOG" || true
+      ip link set rmnet_mhi0 up 2>>"$LOG" || true
+      echo "Renamed mhi_hwip0 -> rmnet_mhi0 UP" >> "$LOG"
+    fi
   fi
 fi
 
