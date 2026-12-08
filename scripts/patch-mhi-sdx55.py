@@ -85,35 +85,45 @@ if old_dis in s and "if (pci_is_enabled(pdev))" not in s:
 # On umi SDX55M (17cb:0306), M3/D3cold resets the modem and blasts NETLINK wakeups
 # that abort s2idle deep sleep, leaving 0002:01:00.0 stuck in D3cold. Keep it in D0/M0
 # across system s2idle suspend/resume.
-old_susp = """static int __maybe_unused mhi_pci_suspend(struct device *dev)
+old_susp = """static int  __maybe_unused mhi_pci_suspend(struct device *dev)
+{
+\tpm_runtime_disable(dev);
+\treturn mhi_pci_runtime_suspend(dev);
+}"""
+new_susp = """static int  __maybe_unused mhi_pci_suspend(struct device *dev)
 {
 \tstruct pci_dev *pdev = to_pci_dev(dev);
-\tstruct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);"""
-new_susp = """static int __maybe_unused mhi_pci_suspend(struct device *dev)
-{
-\tstruct pci_dev *pdev = to_pci_dev(dev);
-\tstruct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
 
 \tif (pdev->vendor == PCI_VENDOR_ID_QCOM && pdev->device == 0x0306)
-\t\treturn 0;"""
+\t\treturn 0;
+\tpm_runtime_disable(dev);
+\treturn mhi_pci_runtime_suspend(dev);
+}"""
 if old_susp in s:
     s = s.replace(old_susp, new_susp, 1)
     print("Patched mhi_pci_suspend to keep SDX55M in M0/D0 across s2idle")
+elif "pdev->device == 0x0306" in s and "mhi_pci_suspend" in s:
+    print("mhi_pci_suspend already patched for SDX55M s2idle")
+else:
+    raise SystemExit("Could not find mhi_pci_suspend in pci_generic.c")
 
 old_res = """static int __maybe_unused mhi_pci_resume(struct device *dev)
 {
-\tstruct pci_dev *pdev = to_pci_dev(dev);
-\tstruct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);"""
+\tint ret;"""
 new_res = """static int __maybe_unused mhi_pci_resume(struct device *dev)
 {
 \tstruct pci_dev *pdev = to_pci_dev(dev);
-\tstruct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
+\tint ret;
 
 \tif (pdev->vendor == PCI_VENDOR_ID_QCOM && pdev->device == 0x0306)
 \t\treturn 0;"""
 if old_res in s:
     s = s.replace(old_res, new_res, 1)
     print("Patched mhi_pci_resume to keep SDX55M in M0/D0 across s2idle")
+elif s.count("pdev->device == 0x0306") >= 2:
+    print("mhi_pci_resume already patched for SDX55M s2idle")
+else:
+    raise SystemExit("Could not find mhi_pci_resume in pci_generic.c")
 
 pci_p.write_text(s)
 

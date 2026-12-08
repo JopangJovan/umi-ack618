@@ -385,6 +385,11 @@ old_alloc = "\tfl->sctx = fastrpc_session_alloc(fl);\n\tif (!fl->sctx) {"
 new_alloc = "\tfl->sctx = fastrpc_session_alloc(fl);\n\tif (!fl->sctx) {\n\t\tint __tries;\n\t\tfor (__tries = 0; __tries < 50 && !fl->sctx; __tries++) {\n\t\t\tschedule_timeout_interruptible(msecs_to_jiffies(20));\n\t\t\tfl->sctx = fastrpc_session_alloc(fl);\n\t\t}\n\t}\n\tif (!fl->sctx) {"
 if old_alloc in before:
     before = before.replace(old_alloc, new_alloc, 1)
+old_wait = "\t\terr = wait_for_completion_interruptible(&ctx->work);"
+new_wait = "\t\terr = wait_for_completion_state(&ctx->work, TASK_INTERRUPTIBLE | TASK_FREEZABLE);"
+if old_wait in before:
+    before = before.replace(old_wait, new_wait, 1)
+    print("Patched fastrpc_internal_invoke to use TASK_FREEZABLE across s2idle")
 old_misc = "\terr = misc_register(&fdev->miscdev);"
 new_misc = "\tfdev->miscdev.mode = 0666;\n\terr = misc_register(&fdev->miscdev);"
 if old_misc in after:
