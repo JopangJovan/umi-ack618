@@ -53,11 +53,27 @@ else:
 
 old_ipcr = """\tMHI_CHANNEL_CONFIG_UL(20, "IPCR", 8, 0),
 \tMHI_CHANNEL_CONFIG_DL(21, "IPCR", 8, 0),"""
-new_ipcr = """\tMHI_CHANNEL_CONFIG_UL(20, "IPCR", 32, 2),
-\tMHI_CHANNEL_CONFIG_DL(21, "IPCR", 32, 3),"""
+new_ipcr = """\tMHI_CHANNEL_CONFIG_UL(10, "EFS", 64, 0),
+\tMHI_CHANNEL_CONFIG_DL(11, "EFS", 64, 0),
+\tMHI_CHANNEL_CONFIG_UL(20, "IPCR", 64, 2),
+\tMHI_CHANNEL_CONFIG_DL(21, "IPCR", 64, 3),"""
 if old_ipcr in s:
     s = s.replace(old_ipcr, new_ipcr, 1)
-    print("Moved IPCR (20/21) to dedicated SW event rings 2/3 (32 desc)")
+    print("Added EFS (10/11) and moved IPCR (20/21) to SW event rings 2/3 (64 desc)")
+
+old_hwip = """\tMHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 128, 4),
+\tMHI_CHANNEL_CONFIG_HW_DL(101, "IP_HW0", 128, 5),"""
+new_hwip = """\tMHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 512, 4),
+\tMHI_CHANNEL_CONFIG_HW_DL(101, "IP_HW0", 512, 5),"""
+if old_hwip in s:
+    s = s.replace(old_hwip, new_hwip, 1)
+    print("Increased IP_HW0 (100/101) descriptors 128 -> 512 (stock umi parity)")
+
+old_died = '\t\tdev_err(mhi_cntrl->cntrl_dev, "Device died\\n");'
+new_died = '\t\tdev_err(mhi_cntrl->cntrl_dev, "Device died (ee=%d state=%d)\\n", mhi_get_exec_env(mhi_cntrl), mhi_get_mhi_state(mhi_cntrl));'
+if old_died in s:
+    s = s.replace(old_died, new_died, 1)
+    print("Added EE/state diagnostics to mhi_pci_health_check Device died log")
 
 old_pm = """\tcase MHI_CB_EE_MISSION_MODE:
 \t\tpm_runtime_allow(&pdev->dev);

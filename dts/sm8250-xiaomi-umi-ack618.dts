@@ -404,6 +404,7 @@
 &pcie2 {
 	status = "okay";
 	msi-parent = <&intc>;
+	max-link-speed = <2>;
 };
 
 &pcie2_phy {
