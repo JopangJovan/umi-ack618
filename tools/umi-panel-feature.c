@@ -29,6 +29,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <linux/lirc.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -46,6 +48,14 @@
 #define URCC_DESCRIPTOR    "vendor.oplus.hardware.urcc.IUrcc"
 #define URCC_IFACE_HASH    "cae43655eaf0af39cbb6d273c5e2206eebe33a10"
 #define URCC_IFACE_VER     1
+
+#define IR_SERVICE_NAME    "android.hardware.ir.IConsumerIr/default"
+#define IR_DESCRIPTOR      "android.hardware.ir.IConsumerIr"
+#define IR_IFACE_HASH      "3e04aed366e96850c6164287eaf78a8e4ab071b0"
+#define IR_IFACE_VER       1
+#define IR_TX_GET_CARRIER_FREQS 1
+#define IR_TX_TRANSMIT          2
+#define IR_LIRC_DEV        "/dev/lirc0"
 
 #define URCC_TX_INIT                      1
 #define URCC_TX_RES_CTL_REQUEST           2
@@ -123,6 +133,7 @@ typedef AIBinder_Class *(*fn_Class_define)(const char *descriptor,
 	AIBinder_Class_onDestroy onDestroy,
 	AIBinder_Class_onTransact onTransact);
 typedef AIBinder *(*fn_new)(const AIBinder_Class *clazz, void *args);
+typedef void (*fn_markVintfStability)(AIBinder *binder);
 typedef binder_status_t (*fn_addService)(AIBinder *binder, const char *instance);
 typedef void (*fn_startThreadPool)(void);
 typedef void (*fn_joinThreadPool)(void);
@@ -496,6 +507,95 @@ static binder_status_t urcc_on_transact(AIBinder *binder, transaction_code_t cod
 	}
 }
 
+static pthread_mutex_t g_ir_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static binder_status_t ir_on_transact(
+	AIBinder *binder, transaction_code_t code,
+	const AParcel *in, AParcel *out)
+{
+	(void)binder;
+	switch (code) {
+	case IR_TX_GET_CARRIER_FREQS:
+		/* Status EX_NONE (0), CarrierFreqRange[1] = { minHz=30000, maxHz=60000 } */
+		p_writeInt32(out, 0);
+		p_writeInt32(out, 1);  /* array len = 1 */
+		p_writeInt32(out, 1);  /* non-null parcelable */
+		p_writeInt32(out, 12); /* parcelable size = 4 + 4 + 4 */
+		p_writeInt32(out, 30000);
+		p_writeInt32(out, 60000);
+		return 0;
+
+	case IR_TX_TRANSMIT: {
+		int32_t freq_i = 0, len = 0;
+		if (p_readInt32(in, &freq_i) != 0 || p_readInt32(in, &len) != 0) {
+			p_writeInt32(out, -3); /* EX_ILLEGAL_ARGUMENT */
+			p_writeString(out, "bad args", 8);
+			return 0;
+		}
+		if (freq_i < 20000 || freq_i > 100000 || len <= 0 || len > 4096) {
+			log_msg("ir transmit invalid: freq=%d len=%d", freq_i, len);
+			p_writeInt32(out, -3);
+			p_writeString(out, "invalid freq/pattern", 20);
+			return 0;
+		}
+		uint32_t pat[4096];
+		for (int32_t i = 0; i < len; i++) {
+			int32_t v = 0;
+			if (p_readInt32(in, &v) != 0 || v <= 0) {
+				p_writeInt32(out, -3);
+				p_writeString(out, "bad pattern", 11);
+				return 0;
+			}
+			pat[i] = (uint32_t)v;
+		}
+		/* LIRC requires an odd number of samples (starts & ends with pulse) */
+		int32_t send_len = (len & 1) ? len : (len - 1);
+		if (send_len <= 0)
+			send_len = 1;
+
+		pthread_mutex_lock(&g_ir_lock);
+		int fd = open(IR_LIRC_DEV, O_RDWR | O_CLOEXEC);
+		int err = 0;
+		if (fd < 0) {
+			err = 1;
+			log_msg("ir open(%s) failed", IR_LIRC_DEV);
+		} else {
+			uint32_t freq = (uint32_t)freq_i;
+			uint32_t duty = 33;
+			(void)ioctl(fd, LIRC_SET_SEND_CARRIER, &freq);
+			(void)ioctl(fd, LIRC_SET_SEND_DUTY_CYCLE, &duty);
+			ssize_t w = write(fd, pat, (size_t)send_len * sizeof(uint32_t));
+			if (w < 0) {
+				err = 2;
+				log_msg("ir write(%d) failed", send_len);
+			}
+			close(fd);
+		}
+		pthread_mutex_unlock(&g_ir_lock);
+
+		if (err != 0) {
+			p_writeInt32(out, -8); /* EX_SERVICE_SPECIFIC */
+			p_writeString(out, "lirc write failed", 17);
+			p_writeInt32(out, err);
+		} else {
+			p_writeInt32(out, 0); /* EX_NONE */
+		}
+		return 0;
+	}
+
+	case TX_GET_IFACE_VERSION:
+		p_writeInt32(out, 0);
+		p_writeInt32(out, IR_IFACE_VER);
+		return 0;
+	case TX_GET_IFACE_HASH:
+		p_writeInt32(out, 0);
+		p_writeString(out, IR_IFACE_HASH, (int32_t)strlen(IR_IFACE_HASH));
+		return 0;
+	default:
+		return -74;
+	}
+}
+
 static int run_service(void)
 {
 	signal(SIGPIPE, SIG_IGN);
@@ -510,6 +610,7 @@ static int run_service(void)
 
 	fn_Class_define p_define = dlsym(lib, "AIBinder_Class_define");
 	fn_new p_new = dlsym(lib, "AIBinder_new");
+	fn_markVintfStability p_markVintf = dlsym(lib, "AIBinder_markVintfStability");
 	fn_addService p_addService = dlsym(lib, "AServiceManager_addService");
 	fn_startThreadPool p_startPool = dlsym(lib, "ABinderProcess_startThreadPool");
 	fn_joinThreadPool p_joinPool = dlsym(lib, "ABinderProcess_joinThreadPool");
@@ -527,7 +628,8 @@ static int run_service(void)
 	AIBinder_Class *panel_cls = p_define(PANEL_DESCRIPTOR, on_create, on_destroy, panel_on_transact);
 	AIBinder_Class *touch_cls = p_define(TOUCH_DESCRIPTOR, on_create, on_destroy, touch_on_transact);
 	AIBinder_Class *urcc_cls  = p_define(URCC_DESCRIPTOR,  on_create, on_destroy, urcc_on_transact);
-	if (!panel_cls || !touch_cls || !urcc_cls) {
+	AIBinder_Class *ir_cls    = p_define(IR_DESCRIPTOR,    on_create, on_destroy, ir_on_transact);
+	if (!panel_cls || !touch_cls || !urcc_cls || !ir_cls) {
 		log_msg("AIBinder_Class_define failed");
 		return 1;
 	}
@@ -535,10 +637,13 @@ static int run_service(void)
 	AIBinder *panel_b = p_new(panel_cls, NULL);
 	AIBinder *touch_b = p_new(touch_cls, NULL);
 	AIBinder *urcc_b  = p_new(urcc_cls, NULL);
-	if (!panel_b || !touch_b || !urcc_b) {
+	AIBinder *ir_b    = p_new(ir_cls, NULL);
+	if (!panel_b || !touch_b || !urcc_b || !ir_b) {
 		log_msg("AIBinder_new failed");
 		return 1;
 	}
+	if (p_markVintf)
+		p_markVintf(ir_b);
 
 	pthread_condattr_t cattr;
 	pthread_condattr_init(&cattr);
@@ -568,6 +673,9 @@ static int run_service(void)
 
 	binder_status_t ust = p_addService(urcc_b, URCC_SERVICE_NAME);
 	log_msg("registered %s (st=%d)", URCC_SERVICE_NAME, ust);
+
+	binder_status_t irst = p_addService(ir_b, IR_SERVICE_NAME);
+	log_msg("registered %s (st=%d, vintf=%d)", IR_SERVICE_NAME, irst, p_markVintf ? 1 : 0);
 
 	if (p_startPool)
 		p_startPool();
