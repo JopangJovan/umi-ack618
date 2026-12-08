@@ -36,6 +36,16 @@ fi
 
 mkdir -p /data/vendor/firmware/update/qca /data/vendor/firmware/update/ath11k/QCA6390/hw2.0 /data/vendor/firmware/update/qcom
 [ -d /vendor/firmware_mnt/image/sdx55m ] && ln -sfn /vendor/firmware_mnt/image/sdx55m /data/vendor/firmware/update/qcom/sdx55m
+# Auto-populate Adreno a650 GPU + ath11k Wi-Fi firmware from /vendor/firmware on fresh /data or DSU
+for f in /vendor/firmware/a650_zap.*; do
+  [ -f "$f" ] && [ ! -f "/data/vendor/firmware/update/$(basename "$f")" ] && cp -f "$f" "/data/vendor/firmware/update/$(basename "$f")" && chmod 0644 "/data/vendor/firmware/update/$(basename "$f")"
+done
+for f in /vendor/firmware/qcom/a650_*; do
+  [ -f "$f" ] && [ ! -f "/data/vendor/firmware/update/qcom/$(basename "$f")" ] && cp -f "$f" "/data/vendor/firmware/update/qcom/$(basename "$f")" && chmod 0644 "/data/vendor/firmware/update/qcom/$(basename "$f")"
+done
+for f in /vendor/firmware/ath11k/QCA6390/hw2.0/*; do
+  [ -f "$f" ] && [ ! -f "/data/vendor/firmware/update/ath11k/QCA6390/hw2.0/$(basename "$f")" ] && cp -f "$f" "/data/vendor/firmware/update/ath11k/QCA6390/hw2.0/$(basename "$f")" && chmod 0644 "/data/vendor/firmware/update/ath11k/QCA6390/hw2.0/$(basename "$f")"
+done
 # Use Mi 10 stock QCA6390 RF calibration BDF (bdwlan.elf -> board.bin) instead of generic board-2.bin
 if [ -f /vendor/firmware_mnt/image/qca6390/bdwlan.elf ]; then
   cp -f /vendor/firmware_mnt/image/qca6390/bdwlan.elf /data/vendor/firmware/update/ath11k/QCA6390/hw2.0/board.bin

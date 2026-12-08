@@ -9,6 +9,7 @@ on early-init
     setprop sys.use_memfd false
     setprop vendor.gralloc.disable_ubwc 1
     setprop debug.gralloc.gfx_ubwc_disable 1
+    setprop service.sf.prime_shader_cache 0
     export TU_DEBUG unaligned_store
     setprop debug.renderengine.backend skiavkthreaded
     setprop debug.hwui.renderer skiavk
@@ -58,6 +59,14 @@ service ack618_raise_wake /data/adb/modules/umi_disable_fodbridge/umi-raise-wake
     group root system input
     seclabel u:r:init:s0
     disabled
+
+# Register IVibrator/vibratorfeature alongside IVibrator/default so HyperOS/MIUI
+# VibratorManagerService unblocks natively (harmless on ColorOS/AOSP).
+service ack618_vibratorfeature /vendor/bin/hw/vibrator-service
+    class hal
+    user system
+    group system
+    setenv VIBRATOR_SERVICE_NAME android.hardware.vibrator.IVibrator/vibratorfeature
 
 # Keep UBWC + GMEM enabled globally for apps/games, and keep UBWC enabled in
 # SurfaceFlinger (no noubwc lag), but force sysmem in SurfaceFlinger only to

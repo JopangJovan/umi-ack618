@@ -13,9 +13,7 @@ oplus_procs_load-y := power/oplus_procs_load.o
 obj-m += oplus_freeze_process_hook.o
 oplus_freeze_process_hook-y := power/oplus_freeze_process_hook.o
 
-# Memory Management
-obj-m += ashmem_compat.o
-ashmem_compat-y := mm/ashmem_compat.o
+# Memory Management (ashmem_compat.c is compiled built-in via drivers/misc/Makefile)
 
 obj-m += oplus_proactive_compact.o
 oplus_proactive_compact-y := mm/proactive_compact.o
