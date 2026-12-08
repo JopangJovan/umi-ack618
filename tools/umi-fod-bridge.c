@@ -67,10 +67,19 @@ struct mt_slot {
 	int y;
 };
 
+enum disp_state {
+	DISP_ON = 0,
+	DISP_DOZE = 1,
+	DISP_OFF = 2,
+};
+
 static volatile sig_atomic_t g_running = 1;
 static atomic_bool g_fod_active = false;
 static atomic_bool g_in_fod = false;
-static atomic_bool g_in_doze = false;
+static atomic_int g_disp_state = DISP_ON;
+static atomic_int g_doze_fod_origin = 0; /* 0=ON, 1=DOZE, 2=OFF */
+static atomic_int g_saved_on_bl = 600;
+static atomic_int_fast64_t g_last_wake_ms = 0;
 static atomic_bool g_hbm_on = false;
 static atomic_int_fast64_t g_hbm_on_ts_ms = 0;
 
@@ -137,21 +146,29 @@ static void wait_bl_settled(void)
 
 static void clamp_doze_brightness(void)
 {
-	if (!atomic_load(&g_in_doze) || atomic_load(&g_hbm_on))
+	if (atomic_load(&g_disp_state) != DISP_DOZE || atomic_load(&g_hbm_on))
 		return;
-	char buf[32] = {0};
-	int fd = open(SYSFS_BL_BRIGHTNESS, O_RDONLY);
-	if (fd < 0)
+	if (now_ms() - atomic_load(&g_last_wake_ms) < 1500)
 		return;
-	ssize_t n = read(fd, buf, sizeof(buf) - 1);
-	close(fd);
-	if (n <= 0)
-		return;
-	int br = atoi(buf);
+	int br = read_bl_brightness();
 	/* Panoramic AOD requests OPlus DOZE-mode nit curve (~1567/2047 on linear panel).
 	 * Clamp to ~110/2047 (~5.4%) so AOD stays dim and comfortable. */
 	if (br > 160)
 		write_sysfs_val(SYSFS_BL_BRIGHTNESS, "110");
+}
+
+static void restore_on_brightness_if_clamped(void)
+{
+	int br = read_bl_brightness();
+	if (br == 110) {
+		int saved = atomic_load(&g_saved_on_bl);
+		if (saved < 220)
+			saved = 600;
+		char v[16];
+		snprintf(v, sizeof(v), "%d", saved);
+		write_sysfs_val(SYSFS_BL_BRIGHTNESS, v);
+		log_msg("restored ON brightness %d (was clamped at 110)", saved);
+	}
 }
 
 static bool is_panel_powered_off(void)
@@ -164,22 +181,12 @@ static bool is_panel_powered_off(void)
 		if (n > 0 && atoi(buf) != 0)
 			return true;
 	}
-	if (!atomic_load(&g_in_doze)) {
-		fd = open(SYSFS_BL_BRIGHTNESS, O_RDONLY);
-		if (fd >= 0) {
-			memset(buf, 0, sizeof(buf));
-			ssize_t n = read(fd, buf, sizeof(buf) - 1);
-			close(fd);
-			if (n > 0 && atoi(buf) == 0)
-				return true;
-		}
-	}
-	return false;
+	return (atomic_load(&g_disp_state) == DISP_OFF);
 }
 
 static bool is_screen_off(void)
 {
-	if (atomic_load(&g_in_doze))
+	if (atomic_load(&g_disp_state) != DISP_ON)
 		return true;
 	char buf[32] = {0};
 	int fd = open(SYSFS_BL_POWER, O_RDONLY);
@@ -187,15 +194,6 @@ static bool is_screen_off(void)
 		ssize_t n = read(fd, buf, sizeof(buf) - 1);
 		close(fd);
 		if (n > 0 && atoi(buf) != 0)
-			return true;
-	}
-	fd = open(SYSFS_BL_BRIGHTNESS, O_RDONLY);
-	if (fd >= 0) {
-		memset(buf, 0, sizeof(buf));
-		ssize_t n = read(fd, buf, sizeof(buf) - 1);
-		close(fd);
-		/* 0 = OFF, ~36 = DOZE_SUSPEND (AOD); ColorOS ON brightness is >= 500 */
-		if (n > 0 && atoi(buf) < 200)
 			return true;
 	}
 	return false;
@@ -238,6 +236,7 @@ static void wakeup_screen(void)
 	if (now - last_wake_ms < 500)
 		return;
 	last_wake_ms = now;
+	atomic_store(&g_last_wake_ms, now);
 
 	if (g_uinput_fd >= 0) {
 		struct input_event ev[4];
@@ -261,12 +260,12 @@ static void set_sf_disable_hwc(bool disable)
 	log_msg("SF disable_hwc=%d (rc=%d)", disable ? 1 : 0, rc);
 }
 
-static void send_light_cmd(bool on)
+static void send_light_char(char c)
 {
 	if (g_light_fd < 0)
 		g_light_fd = open(LIGHT_FIFO_PATH, O_WRONLY | O_NONBLOCK);
 	if (g_light_fd >= 0) {
-		const char *cmd = on ? "1\n" : "0\n";
+		char cmd[2] = { c, '\n' };
 		if (write(g_light_fd, cmd, 2) < 0 && errno == EPIPE) {
 			close(g_light_fd);
 			g_light_fd = -1;
@@ -347,33 +346,49 @@ static void set_hbm_state(bool enable, const char *reason)
 	}
 
 	if (enable) {
+		int st = atomic_load(&g_disp_state);
+		int origin = 0;
+		if (st == DISP_DOZE)
+			origin = 1;
+		else if (st == DISP_OFF || is_panel_powered_off())
+			origin = 2;
+		atomic_store(&g_doze_fod_origin, origin);
+
 		/*
 		 * Wait for UmiFodLight's txApplySync(true) ACK so UmiFodDim is
 		 * guaranteed committed to SurfaceFlinger regardless of vsync phase.
+		 * In DOZE/OFF, send 'D' to switch SurfaceFlinger to POWER_MODE_DOZE
+		 * so the white FOD circle renders without waking Android/lockscreen.
 		 */
 		drain_light_ack();
-		send_light_cmd(true);
-		wait_light_ack(400); /* ~10ms when ON; waits for SF wake in Doze/AOD */
+		send_light_char(origin != 0 ? 'D' : '1');
+		wait_light_ack(500);
 		usleep(4000); /* allow DPU scanout of latched UmiFodDim before HBM */
 		write_str_file(TMP_DISPLAY_READY, "1\n");
 		chmod(TMP_DISPLAY_READY, 0666);
 		if (write_sysfs_val(SYSFS_FOD_UI_READY, "1") == 0) {
 			atomic_store(&g_hbm_on, true);
 			atomic_store(&g_hbm_on_ts_ms, now_ms());
-			log_msg("HBM ON (%s)", reason);
+			log_msg("HBM ON (%s, origin=%d)", reason, origin);
 		} else {
-			send_light_cmd(false);
+			send_light_char(origin == 1 ? 'd' : (origin == 2 ? 'o' : '0'));
+			atomic_store(&g_doze_fod_origin, 0);
 			log_msg("HBM ON FAILED (%s): %s", reason, strerror(errno));
 		}
 	} else {
+		int origin = atomic_exchange(&g_doze_fod_origin, 0);
+		bool auth_ok = (strcmp(reason, "authenticated") == 0);
 		/* Turn off HBM first, then hide dim layer 5ms later to match panel restore. */
 		int rc = write_sysfs_val(SYSFS_FOD_UI_READY, "0");
 		usleep(5000);
-		send_light_cmd(false);
+		if (auth_ok || origin == 0)
+			send_light_char('0');
+		else
+			send_light_char(origin == 1 ? 'd' : 'o');
 		if (rc == 0) {
 			atomic_store(&g_hbm_on, false);
 			atomic_store(&g_hbm_on_ts_ms, 0);
-			log_msg("HBM OFF (%s)", reason);
+			log_msg("HBM OFF (%s, origin=%d)", reason, origin);
 		} else {
 			log_msg("HBM OFF FAILED (%s): %s", reason, strerror(errno));
 		}
@@ -492,17 +507,21 @@ static void *hal_monitor_thread(void *arg)
 				if (strstr(line, "policy=DOZE") ||
 				    strstr(line, "state = 3") ||
 				    strstr(line, "state = 4")) {
-					if (!atomic_exchange(&g_in_doze, true))
+					if (atomic_exchange(&g_disp_state, DISP_DOZE) != DISP_DOZE)
 						log_msg("DISPLAY -> DOZE");
 					clamp_doze_brightness();
+				} else if (strstr(line, "policy=OFF") ||
+					   strstr(line, "state = 1")) {
+					if (atomic_exchange(&g_disp_state, DISP_OFF) != DISP_OFF)
+						log_msg("DISPLAY -> OFF");
 				} else if (strstr(line, "policy=BRIGHT") ||
 					   strstr(line, "policy=DIM") ||
-					   strstr(line, "policy=OFF") ||
-					   strstr(line, "state = 2") ||
-					   strstr(line, "state = 1")) {
-					if (atomic_exchange(&g_in_doze, false))
-						log_msg("DISPLAY -> %s",
-							(strstr(line, "policy=OFF") || strstr(line, "state = 1")) ? "OFF" : "ON");
+					   strstr(line, "state = 2")) {
+					if (atomic_exchange(&g_disp_state, DISP_ON) != DISP_ON) {
+						log_msg("DISPLAY -> ON");
+						usleep(60000);
+						restore_on_brightness_if_clamped();
+					}
 				}
 			}
 		}
@@ -651,16 +670,13 @@ int main(void)
 						if (now_in_fod && !in_fod) {
 							in_fod = true;
 							atomic_store(&g_in_fod, true);
-							if (atomic_load(&g_fod_active) && !is_panel_powered_off()) {
-								/* Panel is already powered on (Lockscreen or AOD/DOZE):
-								 * illuminate FOD directly without sending KEY_WAKEUP
-								 * for native Oppo/OnePlus-style screen-off/AOD unlock. */
+							if (atomic_load(&g_fod_active)) {
+								/* Native Oppo/OnePlus-style FOD: illuminate directly via
+								 * POWER_MODE_DOZE when screen is in DOZE/OFF without KEY_WAKEUP! */
 								pending_wake_hbm = false;
-								set_hbm_state(true, atomic_load(&g_in_doze) ? "doze_fod_down" : "evdev_fod_down");
-							} else {
-								/* Panel is physically OFF (bl_power != 0): must wake panel first */
-								wakeup_screen();
-								pending_wake_hbm = true;
+								int st = atomic_load(&g_disp_state);
+								set_hbm_state(true, st == DISP_ON ? "evdev_fod_down"
+										: (st == DISP_DOZE ? "doze_fod_down" : "off_fod_down"));
 							}
 						} else if (!now_in_fod && in_fod) {
 							in_fod = false;
@@ -668,7 +684,7 @@ int main(void)
 							atomic_store(&g_in_fod, false);
 							if (atomic_load(&g_hbm_on)) {
 								set_hbm_state(false, "evdev_fod_up");
-								if (atomic_load(&g_in_doze))
+								if (atomic_load(&g_disp_state) == DISP_DOZE)
 									clamp_doze_brightness();
 							}
 						}
@@ -732,9 +748,16 @@ int main(void)
 				set_hbm_state(true, "screen_wake_fod_held");
 		}
 
-		/* Keep Panoramic AOD doze backlight dim on linear panel */
-		if (atomic_load(&g_in_doze) && !atomic_load(&g_hbm_on))
+		/* Track normal ON backlight & keep Panoramic AOD doze backlight dim */
+		if (atomic_load(&g_disp_state) == DISP_ON && !atomic_load(&g_hbm_on)) {
+			int br = read_bl_brightness();
+			if (br >= 200)
+				atomic_store(&g_saved_on_bl, br);
+			else if (br == 110)
+				restore_on_brightness_if_clamped();
+		} else if (atomic_load(&g_disp_state) == DISP_DOZE && !atomic_load(&g_hbm_on)) {
 			clamp_doze_brightness();
+		}
 
 		/* Safety watchdog: never leave OLED stuck in HBM */
 		if (atomic_load(&g_hbm_on)) {

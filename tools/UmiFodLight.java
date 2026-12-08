@@ -5,7 +5,15 @@ import java.lang.reflect.Method;
 
 /**
  * UmiFodLight — Pure white optical FOD illumination spot + calibrated HBM dim layer
- * for Xiaomi Mi 10 (umi).
+ * for Xiaomi Mi 10 (umi), with native POWER_MODE_DOZE screen-off/AOD illumination
+ * (no KEY_WAKEUP / lockscreen flash).
+ *
+ * FIFO commands (/data/local/tmp/umi-fod-light.fifo):
+ *   "1" : Normal ON-screen FOD light + calibrated dim layer ON
+ *   "0" : Normal FOD light OFF (leave display power mode untouched)
+ *   "D" : Screen-off / DOZE FOD light ON (switch display to POWER_MODE_DOZE + show white circle)
+ *   "d" : Screen-off / DOZE FOD light OFF -> restore POWER_MODE_DOZE_SUSPEND
+ *   "o" : Screen-off FOD light OFF -> restore POWER_MODE_OFF
  */
 public class UmiFodLight {
     private static final int SCREEN_W = 1080;
@@ -16,9 +24,86 @@ public class UmiFodLight {
     private static final int FOD_COLOR = 0xFFFFFFFF;
     private static final int FOD_LAYER = Integer.MAX_VALUE;
     private static final int DIM_LAYER = Integer.MAX_VALUE - 1;
+    private static final int POWER_MODE_OFF = 0;
+    private static final int POWER_MODE_DOZE = 1;
+    private static final int POWER_MODE_DOZE_SUSPEND = 3;
     private static final String FIFO_PATH = "/data/local/tmp/umi-fod-light.fifo";
     private static final String ACK_FIFO_PATH = "/data/local/tmp/umi-fod-ack.fifo";
     private static final String BL_PATH = "/sys/class/backlight/panel0-backlight/brightness";
+
+    private static Object sDisplayToken = null;
+    private static Method sSetDisplayPowerMode = null;
+    private static Object sSfComposer = null;
+    private static Method sSfSetPowerMode = null;
+
+    private static void initDisplayPowerControl(Class<?> scClass) {
+        try {
+            Class<?> smClass = Class.forName("android.os.ServiceManager");
+            Method getSvc = smClass.getMethod("getService", String.class);
+            Object sfBinder = getSvc.invoke(null, "SurfaceFlingerAIDL");
+            if (sfBinder != null) {
+                Class<?> stubClass = Class.forName("android.gui.ISurfaceComposer$Stub");
+                sSfComposer = stubClass.getMethod("asInterface", Class.forName("android.os.IBinder"))
+                        .invoke(null, sfBinder);
+                if (sSfComposer != null) {
+                    Class<?> iface = sSfComposer.getClass();
+                    long physId = 0L;
+                    try {
+                        long[] ids = (long[]) iface.getMethod("getPhysicalDisplayIds").invoke(sSfComposer);
+                        if (ids != null && ids.length > 0)
+                            physId = ids[0];
+                    } catch (Exception ignored) {}
+                    try {
+                        sDisplayToken = iface.getMethod("getPhysicalDisplayToken", long.class)
+                                .invoke(sSfComposer, physId);
+                    } catch (Exception ignored) {}
+                    try {
+                        sSfSetPowerMode = iface.getMethod("setPowerMode",
+                                Class.forName("android.os.IBinder"), int.class);
+                    } catch (Exception ignored) {}
+                }
+            }
+        } catch (Exception e) {
+            System.out.println("SurfaceFlingerAIDL init: " + e);
+        }
+
+        if (sDisplayToken == null) {
+            try {
+                sDisplayToken = scClass.getMethod("getInternalDisplayToken").invoke(null);
+            } catch (Exception ignored) {}
+        }
+        if (sDisplayToken == null) {
+            try {
+                sDisplayToken = scClass.getMethod("getPhysicalDisplayToken", long.class).invoke(null, 0L);
+            } catch (Exception ignored) {}
+        }
+        try {
+            sSetDisplayPowerMode = scClass.getMethod("setDisplayPowerMode",
+                    Class.forName("android.os.IBinder"), int.class);
+        } catch (Exception ignored) {}
+
+        System.out.println("DisplayPowerControl: token=" + (sDisplayToken != null)
+                + " scPower=" + (sSetDisplayPowerMode != null)
+                + " sfPower=" + (sSfSetPowerMode != null));
+        System.out.flush();
+    }
+
+    private static void setPowerMode(int mode) {
+        if (sDisplayToken == null)
+            return;
+        try {
+            if (sSfComposer != null && sSfSetPowerMode != null) {
+                sSfSetPowerMode.invoke(sSfComposer, sDisplayToken, mode);
+                return;
+            }
+            if (sSetDisplayPowerMode != null) {
+                sSetDisplayPowerMode.invoke(null, sDisplayToken, mode);
+            }
+        } catch (Exception e) {
+            System.out.println("setPowerMode(" + mode + ") failed: " + e);
+            System.out.flush();
+        }
+    }
 
     private static float calcDimAlpha() {
         int raw = 1024;
@@ -27,11 +112,6 @@ public class UmiFodLight {
             if (s != null)
                 raw = Integer.parseInt(s.trim());
         } catch (Exception ignored) {}
-        /*
-         * Match panel-xiaomi-umi.c quadratic backlight curve (raw 500..1963 -> level 30..2047)
-         * and compensate for OLED gamma 2.2 against FOD HBM (0x51 0d ff = 3583) so the rest
-         * of the screen holds constant perceived brightness across the entire slider range.
-         */
         double level;
         if (raw <= 500) {
             level = 30.0;
@@ -55,6 +135,8 @@ public class UmiFodLight {
         Class<?> pdModeClass = Class.forName("android.graphics.PorterDuff$Mode");
         Constructor<?> surfaceCtor = surfaceClass.getConstructor(scClass);
         Object clearMode = Enum.valueOf((Class<Enum>) pdModeClass, "CLEAR");
+
+        initDisplayPowerControl(scClass);
 
         Object dimBuilder = builderClass.getDeclaredConstructor().newInstance();
         builderClass.getMethod("setName", String.class).invoke(dimBuilder, "UmiFodDim");
@@ -117,10 +199,18 @@ public class UmiFodLight {
             try (BufferedReader br = new BufferedReader(new FileReader(FIFO_PATH))) {
                 String line;
                 while ((line = br.readLine()) != null) {
+                    if (line.isEmpty())
+                        continue;
+                    char cmd = line.charAt(0);
+                    boolean isOn = (cmd == '1' || cmd == 'D');
+                    if (cmd == 'D') {
+                        /* Wake SurfaceFlinger compositing into POWER_MODE_DOZE without waking Android */
+                        setPowerMode(POWER_MODE_DOZE);
+                    }
                     Object tx = txClass.getDeclaredConstructor().newInstance();
-                    if (line.startsWith("1")) {
+                    if (isOn) {
                         txSetLayer.invoke(tx, dimSc, DIM_LAYER);
-                        txSetAlpha.invoke(tx, dimSc, calcDimAlpha());
+                        txSetAlpha.invoke(tx, dimSc, cmd == 'D' ? 0.96f : calcDimAlpha());
                         txShow.invoke(tx, dimSc);
                         txSetLayer.invoke(tx, sc, FOD_LAYER);
                         txShow.invoke(tx, sc);
@@ -132,8 +222,15 @@ public class UmiFodLight {
                         txApplySync.invoke(tx, true);
                     else
                         txApply.invoke(tx);
+
+                    if (cmd == 'd') {
+                        setPowerMode(POWER_MODE_DOZE_SUSPEND);
+                    } else if (cmd == 'o') {
+                        setPowerMode(POWER_MODE_OFF);
+                    }
+
                     try (java.io.FileOutputStream ack = new java.io.FileOutputStream(ACK_FIFO_PATH)) {
-                        ack.write(line.startsWith("1") ? '1' : '0');
+                        ack.write(isOn ? '1' : '0');
                         ack.flush();
                     } catch (Exception ignored) {}
                 }
