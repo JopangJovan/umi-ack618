@@ -78,7 +78,7 @@ static volatile sig_atomic_t g_running = 1;
 static atomic_bool g_fod_active = false;
 static atomic_bool g_in_fod = false;
 static atomic_int g_disp_state = DISP_ON;
-static atomic_int g_doze_fod_origin = 0; /* 0=ON, 1=DOZE, 2=OFF */
+static atomic_bool g_screen_off_fod = false;
 static atomic_int g_saved_on_bl = 600;
 static atomic_int_fast64_t g_last_wake_ms = 0;
 static atomic_bool g_hbm_on = false;
@@ -213,6 +213,7 @@ static void init_uinput_wakeup(void)
 	}
 	ioctl(fd, UI_SET_EVBIT, EV_KEY);
 	ioctl(fd, UI_SET_KEYBIT, KEY_WAKEUP);
+	ioctl(fd, UI_SET_KEYBIT, KEY_SLEEP);
 
 	struct uinput_setup usetup;
 	memset(&usetup, 0, sizeof(usetup));
@@ -251,6 +252,20 @@ static void wakeup_screen(void)
 	} else {
 		int rc = system("/system/bin/input keyevent 224 >/dev/null 2>&1 &");
 		log_msg("FOD touch -> input keyevent 224 (rc=%d)", rc);
+	}
+}
+
+static void sleep_screen(void)
+{
+	if (g_uinput_fd >= 0) {
+		struct input_event ev[4];
+		memset(ev, 0, sizeof(ev));
+		ev[0].type = EV_KEY; ev[0].code = KEY_SLEEP; ev[0].value = 1;
+		ev[1].type = EV_SYN; ev[1].code = SYN_REPORT; ev[1].value = 0;
+		ev[2].type = EV_KEY; ev[2].code = KEY_SLEEP; ev[2].value = 0;
+		ev[3].type = EV_SYN; ev[3].code = SYN_REPORT; ev[3].value = 0;
+		ssize_t n = write(g_uinput_fd, ev, sizeof(ev));
+		log_msg("screen-off FOD abort -> uinput KEY_SLEEP (bytes=%zd)", n);
 	}
 }
 
@@ -347,49 +362,41 @@ static void set_hbm_state(bool enable, const char *reason)
 	}
 
 	if (enable) {
-		int st = atomic_load(&g_disp_state);
-		int origin = 0;
-		if (st == DISP_DOZE || st == DISP_DOZE_SUSPEND)
-			origin = 1;
-		else if (st == DISP_OFF || is_panel_powered_off())
-			origin = 2;
-		atomic_store(&g_doze_fod_origin, origin);
-
+		bool blackout = atomic_load(&g_screen_off_fod);
 		/*
 		 * Wait for UmiFodLight's txApplySync(true) ACK so UmiFodDim is
 		 * guaranteed committed to SurfaceFlinger regardless of vsync phase.
-		 * In DOZE/OFF, send 'D' to switch SurfaceFlinger to POWER_MODE_DOZE
-		 * so the white FOD circle renders without waking Android/lockscreen.
 		 */
 		drain_light_ack();
-		send_light_char(origin != 0 ? 'D' : '1');
-		wait_light_ack(500);
+		send_light_char(blackout ? 'B' : '1');
+		wait_light_ack(300);
 		usleep(4000); /* allow DPU scanout of latched UmiFodDim before HBM */
 		write_str_file(TMP_DISPLAY_READY, "1\n");
 		chmod(TMP_DISPLAY_READY, 0666);
 		if (write_sysfs_val(SYSFS_FOD_UI_READY, "1") == 0) {
 			atomic_store(&g_hbm_on, true);
 			atomic_store(&g_hbm_on_ts_ms, now_ms());
-			log_msg("HBM ON (%s, origin=%d)", reason, origin);
+			log_msg("HBM ON (%s, blackout=%d)", reason, blackout ? 1 : 0);
 		} else {
-			send_light_char(origin == 1 ? 'd' : (origin == 2 ? 'o' : '0'));
-			atomic_store(&g_doze_fod_origin, 0);
+			send_light_char('0');
 			log_msg("HBM ON FAILED (%s): %s", reason, strerror(errno));
 		}
 	} else {
-		int origin = atomic_exchange(&g_doze_fod_origin, 0);
 		bool auth_ok = (strcmp(reason, "authenticated") == 0);
-		/* Turn off HBM first, then hide dim layer 5ms later to match panel restore. */
+		bool was_screen_off = atomic_exchange(&g_screen_off_fod, false);
+		/* Turn off HBM first */
 		int rc = write_sysfs_val(SYSFS_FOD_UI_READY, "0");
 		usleep(5000);
-		if (auth_ok || origin == 0)
-			send_light_char('0');
-		else
-			send_light_char(origin == 1 ? 'd' : 'o');
+		if (was_screen_off && !auth_ok) {
+			/* Keep 1.0f solid black cover up while returning to sleep so lockscreen never flashes */
+			sleep_screen();
+			usleep(120000);
+		}
+		send_light_char('0');
 		if (rc == 0) {
 			atomic_store(&g_hbm_on, false);
 			atomic_store(&g_hbm_on_ts_ms, 0);
-			log_msg("HBM OFF (%s, origin=%d)", reason, origin);
+			log_msg("HBM OFF (%s, blackout=%d)", reason, was_screen_off ? 1 : 0);
 		} else {
 			log_msg("HBM OFF FAILED (%s): %s", reason, strerror(errno));
 		}
@@ -507,15 +514,9 @@ static void *hal_monitor_thread(void *arg)
 			} else if (strstr(line, "DisplayPowerController[display=0]")) {
 				if (strstr(line, "state = 4") ||
 				    strstr(line, "dozeScreenState=DOZE_SUSPEND")) {
-					if (atomic_load(&g_hbm_on) && atomic_load(&g_in_fod)) {
-						/* DozeService tried to re-suspend mid-FOD scan: re-assert display power! */
-						send_light_char('R');
-						log_msg("re-asserted display power during FOD scan");
-					} else {
-						if (atomic_exchange(&g_disp_state, DISP_DOZE_SUSPEND) != DISP_DOZE_SUSPEND)
-							log_msg("DISPLAY -> DOZE_SUSPEND");
-						clamp_doze_brightness();
-					}
+					if (atomic_exchange(&g_disp_state, DISP_DOZE_SUSPEND) != DISP_DOZE_SUSPEND)
+						log_msg("DISPLAY -> DOZE_SUSPEND");
+					clamp_doze_brightness();
 				} else if (strstr(line, "state = 3") ||
 					   strstr(line, "dozeScreenState=DOZE,")) {
 					if (atomic_exchange(&g_disp_state, DISP_DOZE) != DISP_DOZE)
@@ -680,14 +681,20 @@ int main(void)
 						if (now_in_fod && !in_fod) {
 							in_fod = true;
 							atomic_store(&g_in_fod, true);
-							if (atomic_load(&g_fod_active)) {
-								/* Native Oppo/OnePlus-style screen-off FOD:
-								 * UmiFodLight uses DisplayManagerGlobal.requestDisplayPower(0, ON)
-								 * + 1.0f black UmiFodDim + white UmiFodLight with ZERO KEY_WAKEUP! */
+							if (atomic_load(&g_fod_active) && !is_screen_off()) {
+								atomic_store(&g_screen_off_fod, false);
 								pending_wake_hbm = false;
-								int st = atomic_load(&g_disp_state);
-								set_hbm_state(true, st == DISP_ON ? "evdev_fod_down"
-										: (st == DISP_OFF ? "off_fod_down" : "doze_fod_down"));
+								set_hbm_state(true, "evdev_fod_down");
+							} else if (atomic_load(&g_fod_active)) {
+								/* Blackout screen-off FOD: latch 1.0f solid black UmiFodDim +
+								 * white UmiFodLight BEFORE waking hwc3-drm scanout so the
+								 * lockscreen never flashes. */
+								atomic_store(&g_screen_off_fod, true);
+								drain_light_ack();
+								send_light_char('B');
+								wait_light_ack(80);
+								wakeup_screen();
+								pending_wake_hbm = true;
 							}
 						} else if (!now_in_fod && in_fod) {
 							in_fod = false;
@@ -697,6 +704,11 @@ int main(void)
 								set_hbm_state(false, "evdev_fod_up");
 								if (atomic_load(&g_disp_state) == DISP_DOZE_SUSPEND)
 									clamp_doze_brightness();
+							} else if (atomic_exchange(&g_screen_off_fod, false)) {
+								/* Lifted before HBM even engaged: return to sleep under black cover */
+								sleep_screen();
+								usleep(120000);
+								send_light_char('0');
 							}
 						}
 

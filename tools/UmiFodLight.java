@@ -5,15 +5,12 @@ import java.lang.reflect.Method;
 
 /**
  * UmiFodLight — Pure white optical FOD illumination spot + calibrated HBM dim layer
- * for Xiaomi Mi 10 (umi), with native POWER_MODE_DOZE screen-off/AOD illumination
- * (no KEY_WAKEUP / lockscreen flash).
+ * for Xiaomi Mi 10 (umi).
  *
  * FIFO commands (/data/local/tmp/umi-fod-light.fifo):
  *   "1" : Normal ON-screen FOD light + calibrated dim layer ON
- *   "0" : Normal FOD light OFF (leave display power mode untouched)
- *   "D" : Screen-off / DOZE FOD light ON (switch display to POWER_MODE_DOZE + show white circle)
- *   "d" : Screen-off / DOZE FOD light OFF -> restore POWER_MODE_DOZE_SUSPEND
- *   "o" : Screen-off FOD light OFF -> restore POWER_MODE_OFF
+ *   "B" : Screen-off / AOD blackout FOD (1.0f solid black dim + white FOD circle)
+ *   "0" : Hide FOD light + dim layer
  */
 public class UmiFodLight {
     private static final int SCREEN_W = 1080;
@@ -24,43 +21,9 @@ public class UmiFodLight {
     private static final int FOD_COLOR = 0xFFFFFFFF;
     private static final int FOD_LAYER = Integer.MAX_VALUE;
     private static final int DIM_LAYER = Integer.MAX_VALUE - 1;
-    private static final int DISPLAY_STATE_OFF = 1;
-    private static final int DISPLAY_STATE_ON = 2;
-    private static final int DISPLAY_STATE_DOZE = 3;
-    private static final int DISPLAY_STATE_DOZE_SUSPEND = 4;
     private static final String FIFO_PATH = "/data/local/tmp/umi-fod-light.fifo";
     private static final String ACK_FIFO_PATH = "/data/local/tmp/umi-fod-ack.fifo";
     private static final String BL_PATH = "/sys/class/backlight/panel0-backlight/brightness";
-
-    private static Object sDisplayMgrGlobal = null;
-    private static Method sRequestDisplayPower = null;
-
-    private static void initDisplayPowerControl(Class<?> scClass) {
-        try {
-            Class<?> dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal");
-            sDisplayMgrGlobal = dmgClass.getMethod("getInstance").invoke(null);
-            sRequestDisplayPower = dmgClass.getMethod("requestDisplayPower", int.class, int.class);
-        } catch (Exception e) {
-            System.out.println("DisplayManagerGlobal init: " + e);
-        }
-
-        System.out.println("DisplayPowerControl: dmg=" + (sDisplayMgrGlobal != null)
-                + " reqPower=" + (sRequestDisplayPower != null));
-        System.out.flush();
-    }
-
-    private static void requestDisplayState(int state) {
-        if (sDisplayMgrGlobal == null || sRequestDisplayPower == null)
-            return;
-        try {
-            Object ok = sRequestDisplayPower.invoke(sDisplayMgrGlobal, 0, state);
-            System.out.println("requestDisplayPower(0, " + state + ") -> " + ok);
-            System.out.flush();
-        } catch (Exception e) {
-            System.out.println("requestDisplayPower(" + state + ") failed: " + e);
-            System.out.flush();
-        }
-    }
 
     private static float calcDimAlpha() {
         int raw = 1024;
@@ -92,8 +55,6 @@ public class UmiFodLight {
         Class<?> pdModeClass = Class.forName("android.graphics.PorterDuff$Mode");
         Constructor<?> surfaceCtor = surfaceClass.getConstructor(scClass);
         Object clearMode = Enum.valueOf((Class<Enum>) pdModeClass, "CLEAR");
-
-        initDisplayPowerControl(scClass);
 
         Object dimBuilder = builderClass.getDeclaredConstructor().newInstance();
         builderClass.getMethod("setName", String.class).invoke(dimBuilder, "UmiFodDim");
@@ -159,25 +120,11 @@ public class UmiFodLight {
                     if (line.isEmpty())
                         continue;
                     char cmd = line.charAt(0);
-                    if (cmd == 'R') {
-                        /* Re-assert display power ON if DozeService dropped back to DOZE_SUSPEND mid-scan */
-                        requestDisplayState(DISPLAY_STATE_ON);
-                        continue;
-                    }
-                    boolean isOn = (cmd == '1' || cmd == 'D');
-                    if (cmd == 'D') {
-                        /* Native ColorOS screen-off FOD wake: DisplayManagerGlobal.requestDisplayPower(0, ON)
-                         * is async — wait 60ms for DisplayPowerController + hwc3-drm to enter active scanout
-                         * before committing UmiFodDim + UmiFodLight and ACKing HBM. */
-                        requestDisplayState(DISPLAY_STATE_ON);
-                        Thread.sleep(60);
-                    }
+                    boolean isOn = (cmd == '1' || cmd == 'B');
                     Object tx = txClass.getDeclaredConstructor().newInstance();
                     if (isOn) {
                         txSetLayer.invoke(tx, dimSc, DIM_LAYER);
-                        /* Use 1.0f solid black around the FOD circle on screen-off/AOD so
-                         * the lockscreen is completely hidden during requestDisplayPower(0, ON). */
-                        txSetAlpha.invoke(tx, dimSc, cmd == 'D' ? 1.0f : calcDimAlpha());
+                        txSetAlpha.invoke(tx, dimSc, cmd == 'B' ? 1.0f : calcDimAlpha());
                         txShow.invoke(tx, dimSc);
                         txSetLayer.invoke(tx, sc, FOD_LAYER);
                         txShow.invoke(tx, sc);
@@ -189,15 +136,6 @@ public class UmiFodLight {
                         txApplySync.invoke(tx, true);
                     else
                         txApply.invoke(tx);
-
-                    if (cmd == 'd' || cmd == 'o') {
-                        /* Release display power override back to AOD / OFF */
-                        requestDisplayState(DISPLAY_STATE_OFF);
-                    }
-                    if (cmd == 'D' || cmd == 'd' || cmd == 'o') {
-                        System.out.println("cmd=" + cmd + " done");
-                        System.out.flush();
-                    }
 
                     try (java.io.FileOutputStream ack = new java.io.FileOutputStream(ACK_FIFO_PATH)) {
                         ack.write(isOn ? '1' : '0');
