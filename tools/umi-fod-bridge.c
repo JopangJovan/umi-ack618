@@ -437,7 +437,9 @@ static void *hal_monitor_thread(void *arg)
 					set_sf_disable_hwc(false);
 				log_msg("FOD IDLE (enroll complete)");
 			} else if (strstr(line, "EVENT_FINGER_UP")) {
-				if (atomic_load(&g_hbm_on))
+				/* Ignore spurious HAL finger-up while a finger is still physically held on the FOD sensor
+				 * (e.g. second finger touching/lifting outside the FOD area). */
+				if (atomic_load(&g_hbm_on) && !atomic_load(&g_in_fod))
 					set_hbm_state(false, "hal_finger_up");
 			}
 		}
@@ -513,6 +515,7 @@ int main(void)
 	int cur_slot = 0;
 	bool btn_info = false;
 	bool in_fod = false;
+	bool pending_wake_hbm = false;
 
 	/* AOD Doze double-tap-to-wake state (respects /dev/xiaomi-touch cmd 14) */
 	int prev_active = 0;
@@ -586,10 +589,15 @@ int main(void)
 							in_fod = true;
 							atomic_store(&g_in_fod, true);
 							wakeup_screen();
-							if (atomic_load(&g_fod_active) && !is_screen_off())
+							if (atomic_load(&g_fod_active) && !is_screen_off()) {
+								pending_wake_hbm = false;
 								set_hbm_state(true, "evdev_fod_down");
+							} else {
+								pending_wake_hbm = true;
+							}
 						} else if (!now_in_fod && in_fod) {
 							in_fod = false;
+							pending_wake_hbm = false;
 							atomic_store(&g_in_fod, false);
 							if (atomic_load(&g_hbm_on))
 								set_hbm_state(false, "evdev_fod_up");
@@ -645,9 +653,10 @@ int main(void)
 			}
 		}
 
-		/* If finger is still held on FOD after screen-off wakeup, wait for wake fade to settle then light up */
-		if (in_fod && !atomic_load(&g_hbm_on) &&
+		/* If finger is still held on FOD after screen-off wakeup, wait for wake fade to settle then light up once */
+		if (pending_wake_hbm && in_fod && !atomic_load(&g_hbm_on) &&
 		    atomic_load(&g_fod_active) && !is_screen_off()) {
+			pending_wake_hbm = false;
 			wait_bl_settled();
 			if (atomic_load(&g_in_fod) && atomic_load(&g_fod_active))
 				set_hbm_state(true, "screen_wake_fod_held");
