@@ -40,7 +40,13 @@
 #define TX_GET_IFACE_VERSION 0x00ffffff
 
 #define FEATURE_PANORAMIC_AOD 0xd9 /* 217 */
-#define PANORAMIC_AOD_MASK    0x0f /* smooth doze | smooth transition | panoramic | all-day */
+/*
+ * Bit 0 (0x1): !gotoDozeWithOff   -> keep 0 so panel properly enters sleep/doze (preserves DT2W & low doze brightness)
+ * Bit 1 (0x2): smoothTransition   -> keep 0 (requires OPlus LTPO hardware smooth-doze ramp)
+ * Bit 2 (0x4): panoramic AOD
+ * Bit 3 (0x8): panoramic AOD all-day
+ */
+#define PANORAMIC_AOD_MASK    0x0c
 
 #define LOG_FILE "/data/local/tmp/umi-panel-feature.log"
 
