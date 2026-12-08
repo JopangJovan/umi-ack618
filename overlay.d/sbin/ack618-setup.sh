@@ -213,8 +213,40 @@ if [ -f /data/vendor/firmware/update/qcom/sdx55m/sbl1.mbn ] && [ -e /sys/bus/pci
     echo on > /sys/bus/pci/devices/0002:01:00.0/power/control 2>/dev/null || true
     echo on > /sys/bus/pci/devices/0002:00:00.0/power/control 2>/dev/null || true
     [ -c /dev/wwan0firehose0 ] && ln -sf /dev/wwan0firehose0 /dev/mhi_pipe_10
-    # Rename mainline mhi_net IP_HW0 (mhi_hwip0) -> rmnet_mhi0 and bring UP before netmgrd starts
-    # so netmgrd attaches rmnet_data0..7 and SDX55M never crashes with SDES on LTE/5G EPS attach.
+    # Patch fusion_sda865_sdx55 in netmgr_config.xml to mainline-compatible QMAPv1 (protocol=5,
+    # no downstream RSC/RSB/MHIP/KFC/DL_MARKER/rmnet_perf/rmnet_shs) so SDX55M MPSS never hits
+    # ds_rmnet_meta_sm.c:5363 assertion on LTE/5G attach.
+    if [ -f /vendor/etc/data/netmgr_config.xml ] && ! grep -q "netmgr_config.xml" /proc/mounts; then
+      cp -f /vendor/etc/data/netmgr_config.xml /data/local/tmp/netmgr_config.xml 2>>"$LOG"
+      sed -i '/name = "fusion_sda865_sdx55"/,/<\/listitem>/{
+        s/\(name="kfc_mode"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="kfc_qmap"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="dataformat_agg_dl_pkt"[^>]*>\)[^<]*/\1 1 /
+        s/\(name="dataformat_agg_dl_size"[^>]*>\)[^<]*/\1 4096 /
+        s/\(name="dataformat_agg_ul_pkt"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="dataformat_agg_ul_size"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="dataformat_agg_ul_time"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="dataformat_agg_ul_features"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="dataformat_dl_data_aggregation_protocol"[^>]*>\)[^<]*/\1 5 /
+        s/\(name="dataformat_ul_data_aggregation_protocol"[^>]*>\)[^<]*/\1 5 /
+        s/\(name="dataformat_dl_gro_enabled"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="dataformat_ul_gso_enabled"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="rsc"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="rsb"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="mhip"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="rmnet_perf"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="rmnet_shs"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="dl_marker_enabled"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="low_latency_filters"[^>]*>\)[^<]*/\1 0 /
+        s/\(name="qos_via_idl"[^>]*>\)[^<]*/\1 0 /
+      }' /data/local/tmp/netmgr_config.xml 2>>"$LOG"
+      chmod 0644 /data/local/tmp/netmgr_config.xml 2>/dev/null || true
+      chcon u:object_r:vendor_configs_file:s0 /data/local/tmp/netmgr_config.xml 2>/dev/null || true
+      mount --bind /data/local/tmp/netmgr_config.xml /vendor/etc/data/netmgr_config.xml 2>>"$LOG" || true
+      echo "Bind-mounted mainline QMAPv1 netmgr_config.xml" >> "$LOG"
+    fi
+    # Rename mainline mhi_net IP_HW0 (mhi_hwip0) -> rmnet_mhi0, disable raw IPv6 on the
+    # physical QMAP device, and bring UP before netmgrd starts.
     j=0
     while [ "$j" -lt 20 ] && [ ! -d /sys/class/net/mhi_hwip0 ]; do
       sleep 0.2
@@ -223,8 +255,15 @@ if [ -f /data/vendor/firmware/update/qcom/sdx55m/sbl1.mbn ] && [ -e /sys/bus/pci
     if [ -d /sys/class/net/mhi_hwip0 ]; then
       ip link set mhi_hwip0 down 2>>"$LOG" || true
       ip link set mhi_hwip0 name rmnet_mhi0 2>>"$LOG" || true
+      echo 1 > /proc/sys/net/ipv6/conf/rmnet_mhi0/disable_ipv6 2>>"$LOG" || true
       ip link set rmnet_mhi0 up 2>>"$LOG" || true
-      echo "Renamed mhi_hwip0 -> rmnet_mhi0 UP" >> "$LOG"
+      echo "Renamed mhi_hwip0 -> rmnet_mhi0 UP (ipv6=off)" >> "$LOG"
+    fi
+    # Start persistent Qualcomm ks EFS sync daemon on mhi0_EFS (/dev/mhi_pipe_10 -> /dev/wwan0firehose0)
+    # so SDX55M remotefs_sahara EFS syncs (m9kefs1/2/3) complete cleanly instead of asserting.
+    if [ -c /dev/wwan0firehose0 ]; then
+      setsid sh -c 'while [ -c /dev/wwan0firehose0 ]; do ln -sf /dev/wwan0firehose0 /dev/mhi_pipe_10; /vendor/bin/ks -m -l -p /dev/mhi_pipe_10 -w /dev/block/bootdevice/by-name/ -t -1 -g mdm1; sleep 1; done' >/dev/null 2>&1 < /dev/null &
+      echo "Started persistent SDX55M ks EFS sync loop" >> "$LOG"
     fi
   fi
 fi
