@@ -159,11 +159,18 @@ public class UmiFodLight {
                     if (line.isEmpty())
                         continue;
                     char cmd = line.charAt(0);
+                    if (cmd == 'R') {
+                        /* Re-assert display power ON if DozeService dropped back to DOZE_SUSPEND mid-scan */
+                        requestDisplayState(DISPLAY_STATE_ON);
+                        continue;
+                    }
                     boolean isOn = (cmd == '1' || cmd == 'D');
                     if (cmd == 'D') {
                         /* Native ColorOS screen-off FOD wake: DisplayManagerGlobal.requestDisplayPower(0, ON)
-                         * wakes DisplayPowerController + hwc3-drm scanout WITHOUT waking PowerManager/lockscreen! */
+                         * is async — wait 60ms for DisplayPowerController + hwc3-drm to enter active scanout
+                         * before committing UmiFodDim + UmiFodLight and ACKing HBM. */
                         requestDisplayState(DISPLAY_STATE_ON);
+                        Thread.sleep(60);
                     }
                     Object tx = txClass.getDeclaredConstructor().newInstance();
                     if (isOn) {

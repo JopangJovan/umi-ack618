@@ -507,9 +507,15 @@ static void *hal_monitor_thread(void *arg)
 			} else if (strstr(line, "DisplayPowerController[display=0]")) {
 				if (strstr(line, "state = 4") ||
 				    strstr(line, "dozeScreenState=DOZE_SUSPEND")) {
-					if (atomic_exchange(&g_disp_state, DISP_DOZE_SUSPEND) != DISP_DOZE_SUSPEND)
-						log_msg("DISPLAY -> DOZE_SUSPEND");
-					clamp_doze_brightness();
+					if (atomic_load(&g_hbm_on) && atomic_load(&g_in_fod)) {
+						/* DozeService tried to re-suspend mid-FOD scan: re-assert display power! */
+						send_light_char('R');
+						log_msg("re-asserted display power during FOD scan");
+					} else {
+						if (atomic_exchange(&g_disp_state, DISP_DOZE_SUSPEND) != DISP_DOZE_SUSPEND)
+							log_msg("DISPLAY -> DOZE_SUSPEND");
+						clamp_doze_brightness();
+					}
 				} else if (strstr(line, "state = 3") ||
 					   strstr(line, "dozeScreenState=DOZE,")) {
 					if (atomic_exchange(&g_disp_state, DISP_DOZE) != DISP_DOZE)
