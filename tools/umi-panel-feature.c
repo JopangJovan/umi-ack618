@@ -119,6 +119,10 @@ static binder_status_t on_transact(AIBinder *binder, transaction_code_t code,
 		int32_t out_len = 0;
 		p_readInt32(in, &feature_id);
 		p_readInt32(in, &out_len);
+		if (feature_id != FEATURE_PANORAMIC_AOD) {
+			/* Reject non-AOD queries so FOD/dimlayer keeps its default path */
+			return -22; /* STATUS_UNKNOWN_TRANSACTION */
+		}
 		if (out_len < 0)
 			out_len = 0;
 		if (out_len > 32)
@@ -126,7 +130,7 @@ static binder_status_t on_transact(AIBinder *binder, transaction_code_t code,
 
 		int32_t buf[32];
 		memset(buf, 0, sizeof(buf));
-		if (feature_id == FEATURE_PANORAMIC_AOD && out_len >= 1)
+		if (out_len >= 1)
 			buf[0] = PANORAMIC_AOD_MASK;
 
 		log_msg("getDisplayPanelFeatureValue(id=0x%x/%d, len=%d) -> val0=0x%x",
@@ -140,29 +144,15 @@ static binder_status_t on_transact(AIBinder *binder, transaction_code_t code,
 	case TX_SET_FEATURE_VALUE: {
 		int32_t feature_id = 0;
 		p_readInt32(in, &feature_id);
+		if (feature_id != FEATURE_PANORAMIC_AOD)
+			return -22; /* STATUS_UNKNOWN_TRANSACTION */
 		log_msg("setDisplayPanelFeatureValue(id=0x%x/%d) -> OK", feature_id, feature_id);
 		p_writeInt32(out, 0); /* writeNoException */
 		p_writeInt32(out, 0); /* return 0 (OK) */
 		return 0;
 	}
-	case TX_GET_PANEL_INFO: {
-		int32_t feature_id = 0;
-		int32_t out_len = 0;
-		p_readInt32(in, &feature_id);
-		p_readInt32(in, &out_len);
-		if (out_len < 0)
-			out_len = 0;
-		if (out_len > 16)
-			out_len = 16;
-
-		log_msg("getDisplayPanelInfo(id=0x%x/%d, len=%d)", feature_id, feature_id, out_len);
-		p_writeInt32(out, 0); /* writeNoException */
-		p_writeInt32(out, 0); /* return 0 (OK) */
-		p_writeInt32(out, out_len);
-		for (int32_t i = 0; i < out_len; i++)
-			p_writeString(out, "", 0);
-		return 0;
-	}
+	case TX_GET_PANEL_INFO:
+		return -22; /* STATUS_UNKNOWN_TRANSACTION */
 	case TX_GET_IFACE_VERSION:
 		p_writeInt32(out, 0);
 		p_writeInt32(out, IFACE_VER);
