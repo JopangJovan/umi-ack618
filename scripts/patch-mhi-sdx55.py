@@ -270,3 +270,123 @@ if ".frag_len = MHI_WWAN_MAX_MTU" not in w:
     print("Patched wwan_create_port with frag_len = MHI_WWAN_MAX_MTU")
 
 wwan_p.write_text(w)
+
+# 4. Add MHI_CMD_SFR_CFG (0x49) support so SDX55M writes its exact Subsystem Failure
+# Reason (SFR) string into a 4KB DMA buffer on ERR_FATAL before resetting.
+ih_p = src_root / "drivers/bus/mhi/host/internal.h"
+ih = ih_p.read_text()
+if "mhi_umi_send_sfr_cfg" not in ih:
+    anchor = "void mhi_ring_cmd_db(struct mhi_controller *mhi_cntrl, struct mhi_cmd *mhi_cmd);"
+    if anchor not in ih:
+        raise SystemExit("Could not find mhi_ring_cmd_db in internal.h")
+    ih = ih.replace(anchor, anchor + "\nvoid mhi_umi_send_sfr_cfg(struct mhi_controller *mhi_cntrl);\nvoid mhi_umi_dump_sfr(struct mhi_controller *mhi_cntrl);", 1)
+    ih_p.write_text(ih)
+    print("Declared mhi_umi_send_sfr_cfg/dump_sfr in internal.h")
+
+main_p = src_root / "drivers/bus/mhi/host/main.c"
+mc = main_p.read_text()
+if "mhi_umi_send_sfr_cfg" not in mc:
+    old_comp = """\tchan = MHI_TRE_GET_CMD_CHID(cmd_pkt);
+
+\tif (chan < mhi_cntrl->max_chan &&"""
+    new_comp = """\tif (((le32_to_cpu(cmd_pkt->dword[1]) >> 16) & 0xFF) == 73) {
+\t\tdev_info(mhi_cntrl->cntrl_dev, "SDX55M SFR_CFG completed ccs=%u\\n",
+\t\t\t MHI_TRE_GET_EV_CODE(tre));
+\t\tmhi_del_ring_element(mhi_cntrl, mhi_ring);
+\t\treturn;
+\t}
+
+\tchan = MHI_TRE_GET_CMD_CHID(cmd_pkt);
+
+\tif (chan < mhi_cntrl->max_chan &&"""
+    if old_comp not in mc:
+        raise SystemExit("Could not find mhi_process_cmd_completion anchor in main.c")
+    mc = mc.replace(old_comp, new_comp, 1)
+
+    sfr_helpers = """
+static void *umi_sfr_buf;
+static dma_addr_t umi_sfr_dma;
+static struct mhi_controller *umi_sfr_cntrl;
+
+void mhi_umi_send_sfr_cfg(struct mhi_controller *mhi_cntrl)
+{
+\tstruct mhi_cmd *mhi_cmd = &mhi_cntrl->mhi_cmd[PRIMARY_CMD_RING];
+\tstruct mhi_ring *ring = &mhi_cmd->ring;
+\tstruct mhi_ring_element *cmd_tre;
+
+\tif (!mhi_cntrl->cntrl_dev || !strstr(dev_name(mhi_cntrl->cntrl_dev), "0002:01:00.0"))
+\t\treturn;
+
+\tif (!umi_sfr_buf) {
+\t\tumi_sfr_buf = dma_alloc_coherent(mhi_cntrl->cntrl_dev, 4096,
+\t\t\t\t\t\t &umi_sfr_dma, GFP_KERNEL);
+\t\tif (!umi_sfr_buf) {
+\t\t\tdev_err(mhi_cntrl->cntrl_dev, "SDX55M SFR_CFG dma_alloc failed\\n");
+\t\t\treturn;
+\t\t}
+\t\tumi_sfr_cntrl = mhi_cntrl;
+\t}
+\tmemset(umi_sfr_buf, 0, 4096);
+
+\tspin_lock_bh(&mhi_cmd->lock);
+\tif (!get_nr_avail_ring_elements(mhi_cntrl, ring)) {
+\t\tspin_unlock_bh(&mhi_cmd->lock);
+\t\treturn;
+\t}
+\tcmd_tre = ring->wp;
+\tcmd_tre->ptr = cpu_to_le64(umi_sfr_dma);
+\tcmd_tre->dword[0] = cpu_to_le32(4096);
+\tcmd_tre->dword[1] = cpu_to_le32(73U << 16);
+\tmhi_add_ring_element(mhi_cntrl, ring);
+\tread_lock_bh(&mhi_cntrl->pm_lock);
+\tif (likely(MHI_DB_ACCESS_VALID(mhi_cntrl)))
+\t\tmhi_ring_cmd_db(mhi_cntrl, mhi_cmd);
+\tread_unlock_bh(&mhi_cntrl->pm_lock);
+\tspin_unlock_bh(&mhi_cmd->lock);
+\tdev_info(mhi_cntrl->cntrl_dev, "SDX55M SFR_CFG sent (dma=%pad len=4096)\\n", &umi_sfr_dma);
+}
+
+void mhi_umi_dump_sfr(struct mhi_controller *mhi_cntrl)
+{
+\tchar *buf = umi_sfr_buf;
+
+\tif (!buf || mhi_cntrl != umi_sfr_cntrl)
+\t\treturn;
+\tbuf[4095] = '\\0';
+\tif (buf[0]) {
+\t\tdev_err(mhi_cntrl->cntrl_dev, "SDX55M SFR: %s\\n", buf);
+\t} else {
+\t\tdev_err(mhi_cntrl->cntrl_dev, "SDX55M SFR: <empty>\\n");
+\t}
+}
+"""
+    anchor_send = "int mhi_send_cmd(struct mhi_controller *mhi_cntrl,"
+    if anchor_send not in mc:
+        raise SystemExit("Could not find mhi_send_cmd in main.c")
+    mc = mc.replace(anchor_send, sfr_helpers + "\n" + anchor_send, 1)
+    main_p.write_text(mc)
+    print("Added MHI_CMD_SFR_CFG (0x49) + mhi_umi_dump_sfr to main.c")
+
+pm_p = src_root / "drivers/bus/mhi/host/pm.c"
+pm = pm_p.read_text()
+if "mhi_umi_send_sfr_cfg" not in pm:
+    old_mm = "\tmhi_create_devices(mhi_cntrl);\n\n\tread_lock_bh(&mhi_cntrl->pm_lock);"
+    new_mm = "\tmhi_umi_send_sfr_cfg(mhi_cntrl);\n\tmhi_create_devices(mhi_cntrl);\n\n\tread_lock_bh(&mhi_cntrl->pm_lock);"
+    if old_mm not in pm:
+        raise SystemExit("Could not find mhi_create_devices in pm.c")
+    pm = pm.replace(old_mm, new_mm, 1)
+
+    old_se = "\tmhi_cntrl->status_cb(mhi_cntrl, MHI_CB_SYS_ERROR);"
+    new_se = "\tmhi_umi_dump_sfr(mhi_cntrl);\n\tmhi_cntrl->status_cb(mhi_cntrl, MHI_CB_SYS_ERROR);"
+    if old_se not in pm:
+        raise SystemExit("Could not find MHI_CB_SYS_ERROR in pm.c")
+    pm = pm.replace(old_se, new_se, 1)
+
+    old_dis = "static void mhi_pm_disable_transition(struct mhi_controller *mhi_cntrl,\n\t\t\t\t      bool destroy_device)\n{\n\tenum mhi_pm_state cur_state;"
+    new_dis = "static void mhi_pm_disable_transition(struct mhi_controller *mhi_cntrl,\n\t\t\t\t      bool destroy_device)\n{\n\tenum mhi_pm_state cur_state;\n\tmhi_umi_dump_sfr(mhi_cntrl);"
+    if old_dis not in pm:
+        raise SystemExit("Could not find mhi_pm_disable_transition in pm.c")
+    pm = pm.replace(old_dis, new_dis, 1)
+
+    pm_p.write_text(pm)
+    print("Wired mhi_umi_send_sfr_cfg & mhi_umi_dump_sfr in pm.c")

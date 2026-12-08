@@ -206,10 +206,10 @@ if [ -f /data/vendor/firmware/update/qcom/sdx55m/sbl1.mbn ] && [ -e /sys/bus/pci
       -s 41:/vendor/firmware_mnt/image/sdx55m/devcfg.mbn \
       -s 42:/vendor/firmware_mnt/image/sdx55m/sec.elf >> "$LOG" 2>&1
     echo "SDX55M ks exit=$?" >> "$LOG"
-    # Hold MHI0 device_wake=1 (keep SDX55M locked in M0 so it never drops into M1/M2/L1ss)
+    # Hold MHI0 device_wake via "get" (keep SDX55M locked in M0 so it never drops into M1/M2/L1ss)
     mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
     sleep 1
-    echo 1 > /sys/kernel/debug/mhi/mhi0/device_wake 2>/dev/null || true
+    echo get > /sys/kernel/debug/mhi/mhi0/device_wake 2>/dev/null || true
     echo on > /sys/bus/pci/devices/0002:01:00.0/power/control 2>/dev/null || true
     echo on > /sys/bus/pci/devices/0002:00:00.0/power/control 2>/dev/null || true
     [ -c /dev/wwan0firehose0 ] && ln -sf /dev/wwan0firehose0 /dev/mhi_pipe_10
