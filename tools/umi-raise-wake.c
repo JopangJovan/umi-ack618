@@ -232,18 +232,18 @@ static const ASensor *find_sensor_by_type(struct imu_feeder_ctx *ctx, int type, 
 
 /*
  * On-demand proximity bridge for ColorOS 17 AOD cover & pocket mistouch prevention.
- * Combines Xiaomi hardware ADSP NonUi (33171027) + Aod (33171029) + tcs3701 light (5)
+ * Combines Xiaomi hardware ADSP NonUi (33171027) + tcs3701 front light (5)
  * and streams 0.0f (NEAR) / 5.0f (FAR) to sensors.antidizzy.so over PROX_SOCK_PATH.
+ * (Note: xiaomi.sensor.aod 33171029 reports AOD brightness levels 1..5, not proximity.)
  */
 static void *prox_feeder_thread(void *arg)
 {
 	struct imu_feeder_ctx *ctx = (struct imu_feeder_ctx *)arg;
 	const ASensor *nonui = find_sensor_by_type(ctx, SENSOR_TYPE_XIAOMI_NONUI, true);
-	const ASensor *aod = find_sensor_by_type(ctx, SENSOR_TYPE_XIAOMI_AOD, true);
 	const ASensor *light = find_sensor_by_type(ctx, SENSOR_TYPE_LIGHT, true);
 
-	if (!nonui && !aod && !light) {
-		log_msg("prox: no nonui/aod/light sensors found");
+	if (!nonui && !light) {
+		log_msg("prox: no nonui/light sensors found");
 		return NULL;
 	}
 
@@ -261,8 +261,8 @@ static void *prox_feeder_thread(void *arg)
 		return NULL;
 	}
 	chmod(PROX_SOCK_PATH, 0666);
-	log_msg("prox socket ready (%s, nonui=%d aod=%d light=%d)",
-		PROX_SOCK_PATH, nonui ? 1 : 0, aod ? 1 : 0, light ? 1 : 0);
+	log_msg("prox socket ready (%s, nonui=%d light=%d)",
+		PROX_SOCK_PATH, nonui ? 1 : 0, light ? 1 : 0);
 
 	ALooper *looper = ctx->looperPrep(1);
 	ASensorEventQueue *q = ctx->createQ(ctx->mgr, looper, 3, NULL, NULL);
@@ -277,18 +277,17 @@ static void *prox_feeder_thread(void *arg)
 			usleep(100000);
 			continue;
 		}
-		log_msg("prox client connected -> enabling NonUi/Aod/Light");
+		log_msg("prox client connected -> enabling NonUi/Light");
 		if (nonui)
 			ctx->enableS(q, nonui);
-		if (aod)
-			ctx->enableS(q, aod);
 		if (light)
 			ctx->enableS(q, light);
 
 		bool cur_near = false;
 		bool nonui_near = false;
-		bool aod_near = false;
 		bool light_near = false;
+		float init_far = 5.0f;
+		(void)send(cli, &init_far, sizeof(init_far), MSG_NOSIGNAL);
 
 		while (g_running) {
 			int ident = ctx->looperPoll(250, NULL, NULL, NULL);
@@ -300,21 +299,19 @@ static void *prox_feeder_thread(void *arg)
 						float v0 = ev[i].data[0];
 						if (ev[i].type == SENSOR_TYPE_XIAOMI_NONUI) {
 							nonui_near = (v0 >= 1.0f);
-						} else if (ev[i].type == SENSOR_TYPE_XIAOMI_AOD) {
-							aod_near = (v0 >= 1.0f);
 						} else if (ev[i].type == SENSOR_TYPE_LIGHT) {
-							if (v0 <= 0.5f)
+							if (v0 <= 0.2f)
 								light_near = true;
-							else if (v0 >= 3.0f)
+							else if (v0 >= 2.0f)
 								light_near = false;
 						}
-						bool next_near = (nonui_near || aod_near || light_near);
+						bool next_near = (nonui_near || light_near);
 						if (next_near != cur_near) {
 							cur_near = next_near;
 							float dist = cur_near ? 0.0f : 5.0f;
-							log_msg("prox -> %s (nonui=%d aod=%d light=%d src=%d val=%.2f)",
+							log_msg("prox -> %s (nonui=%d light=%d src=%d val=%.2f)",
 								cur_near ? "NEAR(0)" : "FAR(5)",
-								nonui_near ? 1 : 0, aod_near ? 1 : 0,
+								nonui_near ? 1 : 0,
 								light_near ? 1 : 0, ev[i].type, v0);
 							if (send(cli, &dist, sizeof(dist), MSG_NOSIGNAL) != (ssize_t)sizeof(dist))
 								goto disconnected;
@@ -330,8 +327,6 @@ static void *prox_feeder_thread(void *arg)
 disconnected:
 		if (nonui && ctx->disableS)
 			ctx->disableS(q, nonui);
-		if (aod && ctx->disableS)
-			ctx->disableS(q, aod);
 		if (light && ctx->disableS)
 			ctx->disableS(q, light);
 		close(cli);
