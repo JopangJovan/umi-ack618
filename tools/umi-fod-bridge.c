@@ -77,6 +77,7 @@ enum disp_state {
 
 static volatile sig_atomic_t g_running = 1;
 static atomic_bool g_fod_active = false;
+static atomic_bool g_enrolling = false;
 static atomic_bool g_in_fod = false;
 static atomic_int g_disp_state = DISP_ON;
 static atomic_bool g_screen_off_fod = false;
@@ -373,6 +374,19 @@ static void drain_light_ack(void)
 		;
 }
 
+static void set_fod_cpu_boost(bool boost)
+{
+	if (boost) {
+		write_sysfs_val("/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq", "1612800");
+		write_sysfs_val("/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq", "2246400");
+		write_sysfs_val("/sys/devices/system/cpu/cpufreq/policy7/scaling_min_freq", "2649600");
+	} else {
+		write_sysfs_val("/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq", "691200");
+		write_sysfs_val("/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq", "710400");
+		write_sysfs_val("/sys/devices/system/cpu/cpufreq/policy7/scaling_min_freq", "844800");
+	}
+}
+
 static void set_hbm_state(bool enable, const char *reason)
 {
 	pthread_mutex_lock(&g_hbm_lock);
@@ -382,30 +396,39 @@ static void set_hbm_state(bool enable, const char *reason)
 		return;
 	}
 
+	bool enrolling = atomic_load(&g_enrolling);
 	if (enable) {
+		set_fod_cpu_boost(true);
 		/*
 		 * Wait for UmiFodLight's txApplySync(true) ACK so UmiFodDim is
 		 * guaranteed committed to SurfaceFlinger regardless of vsync phase.
 		 */
 		drain_light_ack();
 		send_light_char('1');
-		wait_light_ack(300);
-		usleep(4000); /* allow DPU scanout of latched UmiFodDim before HBM */
-		write_str_file(TMP_DISPLAY_READY, "1\n");
-		chmod(TMP_DISPLAY_READY, 0666);
+		wait_light_ack(enrolling ? 80 : 150);
+		if (!enrolling)
+			usleep(4000); /* allow DPU scanout of latched UmiFodDim before HBM */
 		if (write_sysfs_val(SYSFS_FOD_UI_READY, "1") == 0) {
+			write_str_file(TMP_DISPLAY_READY, "1\n");
+			chmod(TMP_DISPLAY_READY, 0666);
 			atomic_store(&g_hbm_on, true);
 			atomic_store(&g_hbm_on_ts_ms, now_ms());
 			log_msg("HBM ON (%s)", reason);
 		} else {
 			send_light_char('0');
+			if (!enrolling)
+				set_fod_cpu_boost(false);
 			log_msg("HBM ON FAILED (%s): %s", reason, strerror(errno));
 		}
 	} else {
-		/* Turn off HBM first, then hide dim layer 5ms later to match panel restore. */
+		write_str_file(TMP_DISPLAY_READY, "0\n");
+		/* Turn off HBM first, then hide dim layer to match panel restore. */
 		int rc = write_sysfs_val(SYSFS_FOD_UI_READY, "0");
-		usleep(5000);
+		if (!enrolling)
+			usleep(5000);
 		send_light_char('0');
+		if (!enrolling)
+			set_fod_cpu_boost(false);
 		if (rc == 0) {
 			atomic_store(&g_hbm_on, false);
 			atomic_store(&g_hbm_on_ts_ms, 0);
@@ -495,13 +518,20 @@ static void *hal_monitor_thread(void *arg)
 			if (strstr(line, "[GF_HAL]: authenticate") ||
 			    strstr(line, "fingerprint_authenticate") ||
 			    strstr(line, "fingerprint_enroll")) {
+				bool is_enroll = strstr(line, "fingerprint_enroll") != NULL;
+				if (is_enroll) {
+					atomic_store(&g_enrolling, true);
+					set_fod_cpu_boost(true);
+				}
 				if (!atomic_exchange(&g_fod_active, true))
 					set_sf_disable_hwc(true);
-				log_msg("FOD ACTIVE (auth/enroll started)");
+				log_msg("FOD ACTIVE (%s)", is_enroll ? "enroll started" : "auth started");
 				if (atomic_load(&g_in_fod) && !is_screen_off())
 					set_hbm_state(true, "auth_while_held");
 			} else if (strstr(line, "fingerprint_cancel") ||
 				   strstr(line, "fingerprint_post_enroll")) {
+				if (atomic_exchange(&g_enrolling, false))
+					set_fod_cpu_boost(false);
 				set_hbm_state(false, "fingerprint_cancel");
 				if (atomic_exchange(&g_fod_active, false))
 					set_sf_disable_hwc(false);
@@ -515,6 +545,8 @@ static void *hal_monitor_thread(void *arg)
 					log_msg("FOD IDLE (authenticated)");
 				}
 			} else if (strstr(line, "onEnrollResult") && strstr(line, "rem=0")) {
+				if (atomic_exchange(&g_enrolling, false))
+					set_fod_cpu_boost(false);
 				set_hbm_state(false, "enroll_done");
 				if (atomic_exchange(&g_fod_active, false))
 					set_sf_disable_hwc(false);
