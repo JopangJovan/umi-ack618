@@ -373,9 +373,12 @@ done
 chmod 0666 /dev/ashmem /dev/binder_stats /dev/midas_dev 2>/dev/null || true
 setprop sys.use_memfd false
 
-# Performance tuning: MGLRU, uclamp, GPU 10ms devfreq polling, UFS 3.0 direct dispatch, VM
+# Performance tuning: MGLRU, uclamp, GPU 5ms devfreq polling, 500us schedutil ramp, UFS 3.0 direct dispatch, VM
 echo y > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true
-echo 10 > /sys/class/devfreq/3d00000.gpu/polling_interval 2>/dev/null || true
+echo 5 > /sys/class/devfreq/3d00000.gpu/polling_interval 2>/dev/null || true
+for g in /sys/devices/system/cpu/cpufreq/policy*/schedutil/rate_limit_us; do
+  echo 500 > "$g" 2>/dev/null || true
+done
 for b in /sys/block/sd*; do
   [ -d "$b/queue" ] || continue
   echo none > "$b/queue/scheduler" 2>/dev/null || true
