@@ -9,6 +9,10 @@
  *   2. vendor.oplus.hardware.touch.IOplusTouch/default
  *      - Node 2 (TOUCH_NODE_COORDINATE): reports single-tap gesture coords
  *        so KEYCODE_F4 (134) wakes ColorOS's native OnScreenFingerprintIcon on AOD.
+ *   3. vendor.oplus.hardware.urcc.IUrcc/default
+ *      - Handles ColorOS 17 UAH / HyperBoost / App-Launch / Touch / GameBoost
+ *        resource requests and applies bounded SM8250 CPU/GPU/uclamp boosts
+ *        (auto-releasing after 600ms or on release, skipped when screen is off).
  *
  * Reference: MiOplusFingerprint-rs (hoshikv).
  */
@@ -16,6 +20,8 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -35,6 +41,28 @@
 #define TOUCH_DESCRIPTOR   "vendor.oplus.hardware.touch.IOplusTouch"
 #define TOUCH_IFACE_HASH   "ef41c5fab372bb5ad6a417f606845c87cf0e9b17"
 #define TOUCH_IFACE_VER    2
+
+#define URCC_SERVICE_NAME  "vendor.oplus.hardware.urcc.IUrcc/default"
+#define URCC_DESCRIPTOR    "vendor.oplus.hardware.urcc.IUrcc"
+#define URCC_IFACE_HASH    "cae43655eaf0af39cbb6d273c5e2206eebe33a10"
+#define URCC_IFACE_VER     1
+
+#define URCC_TX_INIT                      1
+#define URCC_TX_RES_CTL_REQUEST           2
+#define URCC_TX_RES_CTL_RELEASE           3
+#define URCC_TX_RES_STATE_REQUEST         4
+#define URCC_TX_RES_LISTENING_REG         5
+#define URCC_TX_RES_LISTENING_UNREG       6
+#define URCC_TX_PROPERTY_GET              7
+#define URCC_TX_PROPERTY_SET              8
+#define URCC_TX_THERMAL_LISTENING_REG     9
+#define URCC_TX_THERMAL_LISTENING_UNREG  10
+#define URCC_TX_UAH_NOTIFY_EXT           11
+#define URCC_TX_SET_RELATED_SYS_INFO     12
+#define URCC_TX_RULE_CTL                 13
+#define URCC_TX_UAH_RES_CTL_BYPASS       14
+
+#define URCC_BOOST_DURATION_MS           600
 
 #define TX_GET_FEATURE_VALUE 1
 #define TX_SET_FEATURE_VALUE 2
@@ -305,6 +333,169 @@ static binder_status_t touch_on_transact(AIBinder *binder, transaction_code_t co
 	}
 }
 
+/* --- UAH / URCC real SM8250 CPU/GPU/uclamp boost engine --- */
+static pthread_mutex_t g_boost_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  g_boost_cond;
+static int64_t         g_boost_until_ms = 0;
+static bool            g_boost_active = false;
+static int32_t         g_urcc_handle_seq = 1;
+static int32_t         g_urcc_req_count = 0;
+
+static void write_sysfs(const char *path, const char *val)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return;
+	(void)write(fd, val, strlen(val));
+	close(fd);
+}
+
+static bool is_display_awake(void)
+{
+	int fd = open("/sys/class/backlight/panel0-backlight/brightness", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return true;
+	char buf[32];
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return false;
+	buf[n] = '\0';
+	int val = 0;
+	for (ssize_t i = 0; i < n && buf[i] >= '0' && buf[i] <= '9'; i++)
+		val = val * 10 + (buf[i] - '0');
+	return val > 200;
+}
+
+static void apply_boost_state(bool boost)
+{
+	if (boost) {
+		write_sysfs("/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq", "1344000");
+		write_sysfs("/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq", "1574400");
+		write_sysfs("/sys/devices/system/cpu/cpufreq/policy7/scaling_min_freq", "1862400");
+		write_sysfs("/sys/class/devfreq/3d00000.gpu/min_freq", "490000000");
+		write_sysfs("/dev/cpuctl/top-app/cpu.uclamp.min", "45");
+	} else {
+		write_sysfs("/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq", "691200");
+		write_sysfs("/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq", "710400");
+		write_sysfs("/sys/devices/system/cpu/cpufreq/policy7/scaling_min_freq", "844800");
+		write_sysfs("/sys/class/devfreq/3d00000.gpu/min_freq", "305000000");
+		write_sysfs("/dev/cpuctl/top-app/cpu.uclamp.min", "25");
+	}
+}
+
+static void *urcc_boost_thread(void *arg)
+{
+	(void)arg;
+	pthread_mutex_lock(&g_boost_lock);
+	for (;;) {
+		int64_t now = now_ms();
+		if (g_boost_until_ms > now) {
+			if (!g_boost_active) {
+				g_boost_active = true;
+				pthread_mutex_unlock(&g_boost_lock);
+				apply_boost_state(true);
+				pthread_mutex_lock(&g_boost_lock);
+			}
+			int64_t target = g_boost_until_ms;
+			struct timespec ts;
+			ts.tv_sec = target / 1000;
+			ts.tv_nsec = (target % 1000) * 1000000;
+			pthread_cond_timedwait(&g_boost_cond, &g_boost_lock, &ts);
+		} else {
+			if (g_boost_active) {
+				g_boost_active = false;
+				pthread_mutex_unlock(&g_boost_lock);
+				apply_boost_state(false);
+				pthread_mutex_lock(&g_boost_lock);
+			}
+			pthread_cond_wait(&g_boost_cond, &g_boost_lock);
+		}
+	}
+	return NULL;
+}
+
+static void urcc_trigger_boost(void)
+{
+	if (!is_display_awake())
+		return;
+	pthread_mutex_lock(&g_boost_lock);
+	int64_t until = now_ms() + URCC_BOOST_DURATION_MS;
+	if (until > g_boost_until_ms)
+		g_boost_until_ms = until;
+	g_urcc_req_count++;
+	pthread_cond_signal(&g_boost_cond);
+	pthread_mutex_unlock(&g_boost_lock);
+}
+
+static int32_t urcc_next_handle(void)
+{
+	pthread_mutex_lock(&g_boost_lock);
+	int32_t h = g_urcc_handle_seq++;
+	if (g_urcc_handle_seq <= 0)
+		g_urcc_handle_seq = 1;
+	pthread_mutex_unlock(&g_boost_lock);
+	return h;
+}
+
+static binder_status_t urcc_on_transact(AIBinder *binder, transaction_code_t code,
+					const AParcel *in, AParcel *out)
+{
+	(void)binder;
+	(void)in;
+
+	switch (code) {
+	case URCC_TX_INIT:
+		p_writeInt32(out, 0); /* writeNoException */
+		return 0;
+	case URCC_TX_RES_CTL_REQUEST: {
+		int32_t handle = urcc_next_handle();
+		urcc_trigger_boost();
+		p_writeInt32(out, 0);
+		p_writeInt32(out, handle);
+		return 0;
+	}
+	case URCC_TX_UAH_RES_CTL_BYPASS:
+		urcc_trigger_boost();
+		return 0;
+	case URCC_TX_RES_CTL_RELEASE:
+	case URCC_TX_RES_LISTENING_UNREG:
+	case URCC_TX_PROPERTY_SET:
+	case URCC_TX_THERMAL_LISTENING_UNREG:
+	case URCC_TX_UAH_NOTIFY_EXT:
+	case URCC_TX_SET_RELATED_SYS_INFO:
+	case URCC_TX_RULE_CTL:
+		p_writeInt32(out, 0);
+		p_writeInt32(out, 0);
+		return 0;
+	case URCC_TX_RES_LISTENING_REG:
+	case URCC_TX_THERMAL_LISTENING_REG: {
+		int32_t handle = urcc_next_handle();
+		p_writeInt32(out, 0);
+		p_writeInt32(out, handle);
+		return 0;
+	}
+	case URCC_TX_RES_STATE_REQUEST:
+		p_writeInt32(out, 0); /* writeNoException */
+		p_writeInt32(out, 0); /* empty UrccRequestData[] */
+		return 0;
+	case URCC_TX_PROPERTY_GET:
+		p_writeInt32(out, 0);
+		p_writeString(out, "1", 1);
+		return 0;
+	case TX_GET_IFACE_VERSION:
+		p_writeInt32(out, 0);
+		p_writeInt32(out, URCC_IFACE_VER);
+		return 0;
+	case TX_GET_IFACE_HASH:
+		p_writeInt32(out, 0);
+		p_writeString(out, URCC_IFACE_HASH, (int32_t)strlen(URCC_IFACE_HASH));
+		return 0;
+	default:
+		return -74; /* STATUS_UNKNOWN_TRANSACTION (-EBADMSG) */
+	}
+}
+
 static int run_service(void)
 {
 	signal(SIGPIPE, SIG_IGN);
@@ -335,17 +526,28 @@ static int run_service(void)
 
 	AIBinder_Class *panel_cls = p_define(PANEL_DESCRIPTOR, on_create, on_destroy, panel_on_transact);
 	AIBinder_Class *touch_cls = p_define(TOUCH_DESCRIPTOR, on_create, on_destroy, touch_on_transact);
-	if (!panel_cls || !touch_cls) {
+	AIBinder_Class *urcc_cls  = p_define(URCC_DESCRIPTOR,  on_create, on_destroy, urcc_on_transact);
+	if (!panel_cls || !touch_cls || !urcc_cls) {
 		log_msg("AIBinder_Class_define failed");
 		return 1;
 	}
 
 	AIBinder *panel_b = p_new(panel_cls, NULL);
 	AIBinder *touch_b = p_new(touch_cls, NULL);
-	if (!panel_b || !touch_b) {
+	AIBinder *urcc_b  = p_new(urcc_cls, NULL);
+	if (!panel_b || !touch_b || !urcc_b) {
 		log_msg("AIBinder_new failed");
 		return 1;
 	}
+
+	pthread_condattr_t cattr;
+	pthread_condattr_init(&cattr);
+	pthread_condattr_setclock(&cattr, CLOCK_MONOTONIC);
+	pthread_cond_init(&g_boost_cond, &cattr);
+	pthread_condattr_destroy(&cattr);
+	pthread_t boost_tid;
+	pthread_create(&boost_tid, NULL, urcc_boost_thread, NULL);
+	pthread_detach(boost_tid);
 
 	binder_status_t st = -1;
 	for (int attempt = 0; attempt < 30; attempt++) {
@@ -363,6 +565,9 @@ static int run_service(void)
 
 	binder_status_t tst = p_addService(touch_b, TOUCH_SERVICE_NAME);
 	log_msg("registered %s (st=%d)", TOUCH_SERVICE_NAME, tst);
+
+	binder_status_t ust = p_addService(urcc_b, URCC_SERVICE_NAME);
+	log_msg("registered %s (st=%d)", URCC_SERVICE_NAME, ust);
 
 	if (p_startPool)
 		p_startPool();

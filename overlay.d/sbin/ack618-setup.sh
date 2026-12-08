@@ -373,12 +373,27 @@ done
 chmod 0666 /dev/ashmem /dev/binder_stats /dev/midas_dev 2>/dev/null || true
 setprop sys.use_memfd false
 
-# Performance tuning: MGLRU, uclamp, GPU 5ms devfreq polling, 500us schedutil ramp, UFS 3.0 direct dispatch, VM
+# Bind-mount OPlus feature overlay (e.g. GT Mode / High-Performance Mode)
+if [ -f /data/adb/modules/umi_perf_battery/com.oplus.oplus-feature.xml ] && \
+   [ -f /my_product/etc/extension/com.oplus.oplus-feature.xml ]; then
+  chcon --reference=/my_product/etc/extension/com.oplus.oplus-feature.xml \
+        /data/adb/modules/umi_perf_battery/com.oplus.oplus-feature.xml 2>/dev/null || true
+  mount --bind /data/adb/modules/umi_perf_battery/com.oplus.oplus-feature.xml \
+               /my_product/etc/extension/com.oplus.oplus-feature.xml 2>>"$LOG"
+fi
+
+# Performance tuning: MGLRU, uclamp, GPU 5ms devfreq polling, 500us schedutil ramp, UFS 3.0, VM, BBR, OPlus game_opt
 echo y > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true
 echo 5 > /sys/class/devfreq/3d00000.gpu/polling_interval 2>/dev/null || true
 for g in /sys/devices/system/cpu/cpufreq/policy*/schedutil/rate_limit_us; do
   echo 500 > "$g" 2>/dev/null || true
 done
+echo 25 > /dev/cpuctl/top-app/cpu.uclamp.min 2>/dev/null || true
+echo 1 > /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 2>/dev/null || true
+echo 10 > /dev/cpuctl/foreground/cpu.uclamp.min 2>/dev/null || true
+echo 1 > /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 2>/dev/null || true
+echo 40 > /dev/cpuctl/background/cpu.uclamp.max 2>/dev/null || true
+echo 50 > /dev/cpuctl/system-background/cpu.uclamp.max 2>/dev/null || true
 for b in /sys/block/sd*; do
   [ -d "$b/queue" ] || continue
   echo none > "$b/queue/scheduler" 2>/dev/null || true
@@ -386,9 +401,14 @@ for b in /sys/block/sd*; do
   echo 0 > "$b/queue/iostats" 2>/dev/null || true
   echo 0 > "$b/queue/add_random" 2>/dev/null || true
 done
+echo 60 > /proc/sys/vm/swappiness 2>/dev/null || true
 echo 60 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
 echo 0 > /proc/sys/vm/page-cluster 2>/dev/null || true
 echo 10 > /proc/sys/vm/stat_interval 2>/dev/null || true
+echo 10 > /proc/sys/vm/watermark_scale_factor 2>/dev/null || true
+echo bbr > /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || true
+echo 1 > /proc/oplus_mem/process_reclaim_enable 2>/dev/null || true
+echo "1 90 10" > /proc/game_opt/yield_opt 2>/dev/null || true
 
 # Fix MediaProvider LevelDB ownership & corrupted backup cache (prevents FUSE crash-loop on Nekogram/media deletes)
 if [ -d /data/user/0/com.android.providers.media.module ]; then
