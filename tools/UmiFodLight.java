@@ -24,77 +24,40 @@ public class UmiFodLight {
     private static final int FOD_COLOR = 0xFFFFFFFF;
     private static final int FOD_LAYER = Integer.MAX_VALUE;
     private static final int DIM_LAYER = Integer.MAX_VALUE - 1;
-    private static final int POWER_MODE_OFF = 0;
-    private static final int POWER_MODE_DOZE = 1;
-    private static final int POWER_MODE_NORMAL = 2;
-    private static final int POWER_MODE_DOZE_SUSPEND = 3;
+    private static final int DISPLAY_STATE_OFF = 1;
+    private static final int DISPLAY_STATE_ON = 2;
+    private static final int DISPLAY_STATE_DOZE = 3;
+    private static final int DISPLAY_STATE_DOZE_SUSPEND = 4;
     private static final String FIFO_PATH = "/data/local/tmp/umi-fod-light.fifo";
     private static final String ACK_FIFO_PATH = "/data/local/tmp/umi-fod-ack.fifo";
     private static final String BL_PATH = "/sys/class/backlight/panel0-backlight/brightness";
 
-    private static Object sDisplayToken = null;
-    private static Method sSetDisplayPowerMode = null;
-    private static Object sSfComposer = null;
-    private static Method sSfSetPowerMode = null;
+    private static Object sDisplayMgrGlobal = null;
+    private static Method sRequestDisplayPower = null;
 
     private static void initDisplayPowerControl(Class<?> scClass) {
         try {
-            Class<?> smClass = Class.forName("android.os.ServiceManager");
-            Class<?> ibinderClass = Class.forName("android.os.IBinder");
-            Class<?> parcelClass = Class.forName("android.os.Parcel");
-            Method getSvc = smClass.getMethod("getService", String.class);
-            Object sfBinder = getSvc.invoke(null, "SurfaceFlingerAIDL");
-            if (sfBinder != null) {
-                Method obtain = parcelClass.getMethod("obtain");
-                Method recycle = parcelClass.getMethod("recycle");
-                Method writeIface = parcelClass.getMethod("writeInterfaceToken", String.class);
-                Method writeLong = parcelClass.getMethod("writeLong", long.class);
-                Method readExc = parcelClass.getMethod("readException");
-                Method readBinder = parcelClass.getMethod("readStrongBinder");
-                Method transact = ibinderClass.getMethod("transact",
-                        int.class, parcelClass, parcelClass, int.class);
-
-                Object data = obtain.invoke(null);
-                Object reply = obtain.invoke(null);
-                try {
-                    writeIface.invoke(data, "android.gui.ISurfaceComposer");
-                    writeLong.invoke(data, 0L);
-                    /* Transaction 7 = getPhysicalDisplayToken(long physicalDisplayId) */
-                    transact.invoke(sfBinder, 7, data, reply, 0);
-                    readExc.invoke(reply);
-                    sDisplayToken = readBinder.invoke(reply);
-                } finally {
-                    recycle.invoke(data);
-                    recycle.invoke(reply);
-                }
-            }
+            Class<?> dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal");
+            sDisplayMgrGlobal = dmgClass.getMethod("getInstance").invoke(null);
+            sRequestDisplayPower = dmgClass.getMethod("requestDisplayPower", int.class, int.class);
         } catch (Exception e) {
-            System.out.println("SurfaceFlingerAIDL init: " + e);
+            System.out.println("DisplayManagerGlobal init: " + e);
         }
 
-        try {
-            sSetDisplayPowerMode = scClass.getMethod("setDisplayPowerMode",
-                    Class.forName("android.os.IBinder"), int.class);
-        } catch (Exception ignored) {}
-
-        System.out.println("DisplayPowerControl: token=" + (sDisplayToken != null)
-                + " scPower=" + (sSetDisplayPowerMode != null));
+        System.out.println("DisplayPowerControl: dmg=" + (sDisplayMgrGlobal != null)
+                + " reqPower=" + (sRequestDisplayPower != null));
         System.out.flush();
     }
 
-    private static void setPowerMode(int mode) {
-        if (sDisplayToken == null)
+    private static void requestDisplayState(int state) {
+        if (sDisplayMgrGlobal == null || sRequestDisplayPower == null)
             return;
         try {
-            if (sSfComposer != null && sSfSetPowerMode != null) {
-                sSfSetPowerMode.invoke(sSfComposer, sDisplayToken, mode);
-                return;
-            }
-            if (sSetDisplayPowerMode != null) {
-                sSetDisplayPowerMode.invoke(null, sDisplayToken, mode);
-            }
+            Object ok = sRequestDisplayPower.invoke(sDisplayMgrGlobal, 0, state);
+            System.out.println("requestDisplayPower(0, " + state + ") -> " + ok);
+            System.out.flush();
         } catch (Exception e) {
-            System.out.println("setPowerMode(" + mode + ") failed: " + e);
+            System.out.println("requestDisplayPower(" + state + ") failed: " + e);
             System.out.flush();
         }
     }
@@ -198,21 +161,16 @@ public class UmiFodLight {
                     char cmd = line.charAt(0);
                     boolean isOn = (cmd == '1' || cmd == 'D');
                     if (cmd == 'D') {
-                        /* Wake SurfaceFlinger compositor into POWER_MODE_NORMAL and post a fresh
-                         * buffer so hwc3-drm flushes a real DRM atomic commit to the CMD-mode OLED. */
-                        setPowerMode(POWER_MODE_NORMAL);
-                        try {
-                            Object c2 = surfaceClass.getMethod("lockCanvas", rectClass).invoke(surface, new Object[]{null});
-                            canvasClass.getMethod("drawColor", int.class, pdModeClass).invoke(c2, 0, clearMode);
-                            canvasClass.getMethod("drawCircle", float.class, float.class, float.class, paintClass)
-                                    .invoke(c2, r, r, r - 1.0f, paint);
-                            surfaceClass.getMethod("unlockCanvasAndPost", canvasClass).invoke(surface, c2);
-                        } catch (Exception ignored) {}
+                        /* Native ColorOS screen-off FOD wake: DisplayManagerGlobal.requestDisplayPower(0, ON)
+                         * wakes DisplayPowerController + hwc3-drm scanout WITHOUT waking PowerManager/lockscreen! */
+                        requestDisplayState(DISPLAY_STATE_ON);
                     }
                     Object tx = txClass.getDeclaredConstructor().newInstance();
                     if (isOn) {
                         txSetLayer.invoke(tx, dimSc, DIM_LAYER);
-                        txSetAlpha.invoke(tx, dimSc, cmd == 'D' ? 0.98f : calcDimAlpha());
+                        /* Use 1.0f solid black around the FOD circle on screen-off/AOD so
+                         * the lockscreen is completely hidden during requestDisplayPower(0, ON). */
+                        txSetAlpha.invoke(tx, dimSc, cmd == 'D' ? 1.0f : calcDimAlpha());
                         txShow.invoke(tx, dimSc);
                         txSetLayer.invoke(tx, sc, FOD_LAYER);
                         txShow.invoke(tx, sc);
@@ -225,10 +183,9 @@ public class UmiFodLight {
                     else
                         txApply.invoke(tx);
 
-                    if (cmd == 'd') {
-                        setPowerMode(POWER_MODE_DOZE_SUSPEND);
-                    } else if (cmd == 'o') {
-                        setPowerMode(POWER_MODE_OFF);
+                    if (cmd == 'd' || cmd == 'o') {
+                        /* Release display power override back to AOD / OFF */
+                        requestDisplayState(DISPLAY_STATE_OFF);
                     }
                     if (cmd == 'D' || cmd == 'd' || cmd == 'o') {
                         System.out.println("cmd=" + cmd + " done");

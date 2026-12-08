@@ -674,14 +674,14 @@ int main(void)
 						if (now_in_fod && !in_fod) {
 							in_fod = true;
 							atomic_store(&g_in_fod, true);
-							if (atomic_load(&g_fod_active) && !is_screen_off()) {
+							if (atomic_load(&g_fod_active)) {
+								/* Native Oppo/OnePlus-style screen-off FOD:
+								 * UmiFodLight uses DisplayManagerGlobal.requestDisplayPower(0, ON)
+								 * + 1.0f black UmiFodDim + white UmiFodLight with ZERO KEY_WAKEUP! */
 								pending_wake_hbm = false;
-								set_hbm_state(true, "evdev_fod_down");
-							} else {
-								/* hwc3-drm does not scan out UmiFodLight while DisplayPowerController
-								 * is in DOZE_SUSPEND/OFF; wake display first then light HBM once settled. */
-								wakeup_screen();
-								pending_wake_hbm = true;
+								int st = atomic_load(&g_disp_state);
+								set_hbm_state(true, st == DISP_ON ? "evdev_fod_down"
+										: (st == DISP_OFF ? "off_fod_down" : "doze_fod_down"));
 							}
 						} else if (!now_in_fod && in_fod) {
 							in_fod = false;
