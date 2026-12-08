@@ -362,13 +362,12 @@ static void set_hbm_state(bool enable, const char *reason)
 	}
 
 	if (enable) {
-		bool blackout = atomic_load(&g_screen_off_fod);
 		/*
 		 * Wait for UmiFodLight's txApplySync(true) ACK so UmiFodDim is
 		 * guaranteed committed to SurfaceFlinger regardless of vsync phase.
 		 */
 		drain_light_ack();
-		send_light_char(blackout ? 'B' : '1');
+		send_light_char('1');
 		wait_light_ack(300);
 		usleep(4000); /* allow DPU scanout of latched UmiFodDim before HBM */
 		write_str_file(TMP_DISPLAY_READY, "1\n");
@@ -376,27 +375,20 @@ static void set_hbm_state(bool enable, const char *reason)
 		if (write_sysfs_val(SYSFS_FOD_UI_READY, "1") == 0) {
 			atomic_store(&g_hbm_on, true);
 			atomic_store(&g_hbm_on_ts_ms, now_ms());
-			log_msg("HBM ON (%s, blackout=%d)", reason, blackout ? 1 : 0);
+			log_msg("HBM ON (%s)", reason);
 		} else {
 			send_light_char('0');
 			log_msg("HBM ON FAILED (%s): %s", reason, strerror(errno));
 		}
 	} else {
-		bool auth_ok = (strcmp(reason, "authenticated") == 0);
-		bool was_screen_off = atomic_exchange(&g_screen_off_fod, false);
-		/* Turn off HBM first */
+		/* Turn off HBM first, then hide dim layer 5ms later to match panel restore. */
 		int rc = write_sysfs_val(SYSFS_FOD_UI_READY, "0");
 		usleep(5000);
-		if (was_screen_off && !auth_ok) {
-			/* Keep 1.0f solid black cover up while returning to sleep so lockscreen never flashes */
-			sleep_screen();
-			usleep(120000);
-		}
 		send_light_char('0');
 		if (rc == 0) {
 			atomic_store(&g_hbm_on, false);
 			atomic_store(&g_hbm_on_ts_ms, 0);
-			log_msg("HBM OFF (%s, blackout=%d)", reason, was_screen_off ? 1 : 0);
+			log_msg("HBM OFF (%s)", reason);
 		} else {
 			log_msg("HBM OFF FAILED (%s): %s", reason, strerror(errno));
 		}
@@ -682,17 +674,9 @@ int main(void)
 							in_fod = true;
 							atomic_store(&g_in_fod, true);
 							if (atomic_load(&g_fod_active) && !is_screen_off()) {
-								atomic_store(&g_screen_off_fod, false);
 								pending_wake_hbm = false;
 								set_hbm_state(true, "evdev_fod_down");
-							} else if (atomic_load(&g_fod_active)) {
-								/* Blackout screen-off FOD: latch 1.0f solid black UmiFodDim +
-								 * white UmiFodLight BEFORE waking hwc3-drm scanout so the
-								 * lockscreen never flashes. */
-								atomic_store(&g_screen_off_fod, true);
-								drain_light_ack();
-								send_light_char('B');
-								wait_light_ack(80);
+							} else {
 								wakeup_screen();
 								pending_wake_hbm = true;
 							}
@@ -704,11 +688,6 @@ int main(void)
 								set_hbm_state(false, "evdev_fod_up");
 								if (atomic_load(&g_disp_state) == DISP_DOZE_SUSPEND)
 									clamp_doze_brightness();
-							} else if (atomic_exchange(&g_screen_off_fod, false)) {
-								/* Lifted before HBM even engaged: return to sleep under black cover */
-								sleep_screen();
-								usleep(120000);
-								send_light_char('0');
 							}
 						}
 
