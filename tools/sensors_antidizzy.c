@@ -33,16 +33,20 @@
 
 #define HANDLE_CAR_SCENE   1
 #define HANDLE_CAR_MOTION  2
+#define HANDLE_PROXIMITY   3
 
 #define SENSOR_TYPE_CAR_SCENE   0x1fa2693 /* 33171091 */
 #define SENSOR_TYPE_CAR_MOTION  0x1fa2694 /* 33171092 */
+#define SENSOR_TYPE_PROXIMITY   8
 #define SENSOR_TYPE_META_DATA   0
 #define META_DATA_FLUSH_COMPLETE 1
 
+#define SENSOR_FLAG_WAKE_UP         1
 #define SENSOR_FLAG_CONTINUOUS_MODE 0
 #define SENSOR_FLAG_ON_CHANGE_MODE  2
 
-#define IMU_SOCK_PATH "/data/local/tmp/antidizzy_imu.sock"
+#define IMU_SOCK_PATH  "/data/local/tmp/antidizzy_imu.sock"
+#define PROX_SOCK_PATH "/data/local/tmp/antidizzy_prox.sock"
 
 /* Exact Android AOSP arm64 hardware/hardware.h & hardware/sensors.h ABI */
 struct hw_module_t;
@@ -153,9 +157,13 @@ struct antidizzy_dev {
 	pthread_mutex_t lock;
 	int wake_pipe[2];
 	int sock_fd;
+	int prox_sock_fd;
 	bool scene_enabled;
 	bool motion_enabled;
+	bool prox_enabled;
 	bool scene_pending;
+	bool prox_pending;
+	float prox_dist;
 	int flush_pending_mask;
 };
 
@@ -194,6 +202,23 @@ static const struct sensor_t g_sensors[] = {
 		.maxDelay = 200000,
 		.flags = SENSOR_FLAG_CONTINUOUS_MODE,
 	},
+	{
+		.name = "Proximity Sensor",
+		.vendor = "XiaoMi",
+		.version = 1,
+		.handle = HANDLE_PROXIMITY,
+		.type = SENSOR_TYPE_PROXIMITY,
+		.maxRange = 5.0f,
+		.resolution = 5.0f,
+		.power = 0.5f,
+		.minDelay = 0,
+		.fifoReservedEventCount = 0,
+		.fifoMaxEventCount = 0,
+		.stringType = "android.sensor.proximity",
+		.requiredPermission = "",
+		.maxDelay = 0,
+		.flags = SENSOR_FLAG_ON_CHANGE_MODE | SENSOR_FLAG_WAKE_UP,
+	},
 };
 
 static int64_t elapsed_realtime_ns(void)
@@ -209,7 +234,7 @@ static void wake_poll(struct antidizzy_dev *d)
 	(void)write(d->wake_pipe[1], &b, 1);
 }
 
-static int connect_imu_sock(void)
+static int connect_unix_sock(const char *path)
 {
 	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 	if (fd < 0)
@@ -217,9 +242,8 @@ static int connect_imu_sock(void)
 	struct sockaddr_un addr;
 	memset(&addr, 0, sizeof(addr));
 	addr.sun_family = AF_UNIX;
-	strncpy(addr.sun_path, IMU_SOCK_PATH, sizeof(addr.sun_path) - 1);
+	strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
 	if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-		/* Non-blocking connect may return -1/EINPROGRESS; check writability or retry */
 		struct pollfd p = { .fd = fd, .events = POLLOUT };
 		int err = 0;
 		socklen_t elen = sizeof(err);
@@ -245,10 +269,21 @@ static int ad_activate(struct sensors_poll_device_1_t *dev, int handle, int enab
 	} else if (handle == HANDLE_CAR_MOTION) {
 		d->motion_enabled = en;
 		if (en && d->sock_fd < 0) {
-			d->sock_fd = connect_imu_sock();
+			d->sock_fd = connect_unix_sock(IMU_SOCK_PATH);
 		} else if (!en && d->sock_fd >= 0) {
 			close(d->sock_fd);
 			d->sock_fd = -1;
+		}
+	} else if (handle == HANDLE_PROXIMITY) {
+		d->prox_enabled = en;
+		if (en) {
+			d->prox_dist = 5.0f;
+			d->prox_pending = true;
+			if (d->prox_sock_fd < 0)
+				d->prox_sock_fd = connect_unix_sock(PROX_SOCK_PATH);
+		} else if (d->prox_sock_fd >= 0) {
+			close(d->prox_sock_fd);
+			d->prox_sock_fd = -1;
 		}
 	}
 	wake_poll(d);
@@ -280,10 +315,8 @@ static int ad_flush(struct sensors_poll_device_1_t *dev, int handle)
 	struct antidizzy_dev *d = (struct antidizzy_dev *)dev;
 
 	pthread_mutex_lock(&d->lock);
-	if (handle == HANDLE_CAR_SCENE)
-		d->flush_pending_mask |= (1 << HANDLE_CAR_SCENE);
-	else if (handle == HANDLE_CAR_MOTION)
-		d->flush_pending_mask |= (1 << HANDLE_CAR_MOTION);
+	if (handle == HANDLE_CAR_SCENE || handle == HANDLE_CAR_MOTION || handle == HANDLE_PROXIMITY)
+		d->flush_pending_mask |= (1 << handle);
 	wake_poll(d);
 	pthread_mutex_unlock(&d->lock);
 	return 0;
@@ -298,7 +331,9 @@ static int ad_poll(struct sensors_poll_device_1_t *dev, struct sensors_event_t *
 	while (1) {
 		int out = 0;
 		int sfd = -1;
+		int pfd = -1;
 		bool motion_en = false;
+		bool prox_en = false;
 
 		pthread_mutex_lock(&d->lock);
 
@@ -307,7 +342,7 @@ static int ad_poll(struct sensors_poll_device_1_t *dev, struct sensors_event_t *
 		while (read(d->wake_pipe[0], tmp, sizeof(tmp)) > 0) {}
 
 		/* Emit flush complete meta events */
-		for (int h = 1; h <= 2 && out < count; h++) {
+		for (int h = 1; h <= 3 && out < count; h++) {
 			if (d->flush_pending_mask & (1 << h)) {
 				d->flush_pending_mask &= ~(1 << h);
 				memset(&data[out], 0, sizeof(data[out]));
@@ -334,56 +369,103 @@ static int ad_poll(struct sensors_poll_device_1_t *dev, struct sensors_event_t *
 			out++;
 		}
 
+		/* Emit initial proximity state (FAR=5.0) when enabled */
+		if (d->prox_pending && d->prox_enabled && out < count) {
+			d->prox_pending = false;
+			memset(&data[out], 0, sizeof(data[out]));
+			data[out].version = sizeof(struct sensors_event_t);
+			data[out].sensor = HANDLE_PROXIMITY;
+			data[out].type = SENSOR_TYPE_PROXIMITY;
+			data[out].timestamp = elapsed_realtime_ns();
+			data[out].data[0] = d->prox_dist;
+			out++;
+		}
+
 		motion_en = d->motion_enabled;
 		if (motion_en && d->sock_fd < 0)
-			d->sock_fd = connect_imu_sock();
+			d->sock_fd = connect_unix_sock(IMU_SOCK_PATH);
 		sfd = d->sock_fd;
+
+		prox_en = d->prox_enabled;
+		if (prox_en && d->prox_sock_fd < 0)
+			d->prox_sock_fd = connect_unix_sock(PROX_SOCK_PATH);
+		pfd = d->prox_sock_fd;
 		pthread_mutex_unlock(&d->lock);
 
 		if (out > 0)
 			return out;
 
-		struct pollfd pfds[2];
+		struct pollfd pfds[3];
 		int nfds = 1;
+		int imu_idx = -1, prox_idx = -1;
 		pfds[0].fd = d->wake_pipe[0];
 		pfds[0].events = POLLIN;
 		if (motion_en && sfd >= 0) {
-			pfds[1].fd = sfd;
-			pfds[1].events = POLLIN;
-			nfds = 2;
+			imu_idx = nfds;
+			pfds[nfds].fd = sfd;
+			pfds[nfds].events = POLLIN;
+			nfds++;
+		}
+		if (prox_en && pfd >= 0) {
+			prox_idx = nfds;
+			pfds[nfds].fd = pfd;
+			pfds[nfds].events = POLLIN;
+			nfds++;
 		}
 
-		int timeout_ms = (motion_en && sfd < 0) ? 500 : -1;
+		int timeout_ms = ((motion_en && sfd < 0) || (prox_en && pfd < 0)) ? 500 : -1;
 		int rc = poll(pfds, nfds, timeout_ms);
 		if (rc <= 0)
 			continue;
 
-		if (nfds == 2 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+		if (prox_idx >= 0 && (pfds[prox_idx].revents & (POLLIN | POLLHUP | POLLERR))) {
+			float dist = 5.0f;
+			ssize_t n = recv(pfd, &dist, sizeof(dist), 0);
+			if (n == (ssize_t)sizeof(dist)) {
+				memset(&data[out], 0, sizeof(data[out]));
+				data[out].version = sizeof(struct sensors_event_t);
+				data[out].sensor = HANDLE_PROXIMITY;
+				data[out].type = SENSOR_TYPE_PROXIMITY;
+				data[out].timestamp = elapsed_realtime_ns();
+				data[out].data[0] = dist;
+				out++;
+				if (out >= count)
+					return out;
+			} else if (n == 0 || (pfds[prox_idx].revents & (POLLHUP | POLLERR))) {
+				pthread_mutex_lock(&d->lock);
+				if (d->prox_sock_fd == pfd) {
+					close(d->prox_sock_fd);
+					d->prox_sock_fd = -1;
+				}
+				pthread_mutex_unlock(&d->lock);
+			}
+		}
+
+		if (imu_idx >= 0 && (pfds[imu_idx].revents & (POLLIN | POLLHUP | POLLERR))) {
 			struct imu_packet pkt;
 			ssize_t n = recv(sfd, &pkt, sizeof(pkt), 0);
 			if (n == (ssize_t)sizeof(pkt)) {
-				/* Combine linear acceleration + gentle gyro responsiveness */
 				float ax = pkt.ax + pkt.gy * 1.2f;
 				float ay = pkt.ay - pkt.gx * 1.2f;
 
-				memset(&data[0], 0, sizeof(data[0]));
-				data[0].version = sizeof(struct sensors_event_t);
-				data[0].sensor = HANDLE_CAR_MOTION;
-				data[0].type = SENSOR_TYPE_CAR_MOTION;
-				data[0].timestamp = elapsed_realtime_ns();
-				data[0].data[0] = 0.0f;
-				data[0].data[1] = ax;
-				data[0].data[2] = ay;
-				data[0].data[3] = 0.0f; /* status = normal */
-				data[0].data[4] = ax;
-				data[0].data[5] = ay;
-				data[0].data[6] = 0.0f;
-				data[0].data[7] = 0.0f;
-				data[0].data[8] = ax;
-				data[0].data[9] = ay;
-				data[0].data[10] = pkt.az;
-				return 1;
-			} else if (n == 0 || (pfds[1].revents & (POLLHUP | POLLERR))) {
+				memset(&data[out], 0, sizeof(data[out]));
+				data[out].version = sizeof(struct sensors_event_t);
+				data[out].sensor = HANDLE_CAR_MOTION;
+				data[out].type = SENSOR_TYPE_CAR_MOTION;
+				data[out].timestamp = elapsed_realtime_ns();
+				data[out].data[0] = 0.0f;
+				data[out].data[1] = ax;
+				data[out].data[2] = ay;
+				data[out].data[3] = 0.0f;
+				data[out].data[4] = ax;
+				data[out].data[5] = ay;
+				data[out].data[6] = 0.0f;
+				data[out].data[7] = 0.0f;
+				data[out].data[8] = ax;
+				data[out].data[9] = ay;
+				data[out].data[10] = pkt.az;
+				out++;
+			} else if (n == 0 || (pfds[imu_idx].revents & (POLLHUP | POLLERR))) {
 				pthread_mutex_lock(&d->lock);
 				if (d->sock_fd == sfd) {
 					close(d->sock_fd);
@@ -392,6 +474,9 @@ static int ad_poll(struct sensors_poll_device_1_t *dev, struct sensors_event_t *
 				pthread_mutex_unlock(&d->lock);
 			}
 		}
+
+		if (out > 0)
+			return out;
 	}
 }
 
@@ -401,6 +486,8 @@ static int ad_close(struct hw_device_t *dev)
 	if (d) {
 		if (d->sock_fd >= 0)
 			close(d->sock_fd);
+		if (d->prox_sock_fd >= 0)
+			close(d->prox_sock_fd);
 		close(d->wake_pipe[0]);
 		close(d->wake_pipe[1]);
 		pthread_mutex_destroy(&d->lock);
@@ -423,6 +510,8 @@ static int ad_open(const struct hw_module_t *module, const char *id,
 		return -EIO;
 	}
 	d->sock_fd = -1;
+	d->prox_sock_fd = -1;
+	d->prox_dist = 5.0f;
 
 	d->device.common.tag = HARDWARE_DEVICE_TAG;
 	d->device.common.version = SENSORS_DEVICE_API_VERSION_1_3;
