@@ -94,8 +94,12 @@ new_susp = """static int  __maybe_unused mhi_pci_suspend(struct device *dev)
 {
 \tstruct pci_dev *pdev = to_pci_dev(dev);
 
-\tif (pdev->vendor == PCI_VENDOR_ID_QCOM && pdev->device == 0x0306)
+\tif (pdev->vendor == PCI_VENDOR_ID_QCOM && pdev->device == 0x0306) {
+\t\t/* Save state so pci_pm_suspend_noirq() skips pci_prepare_to_sleep()
+\t\t * and keeps both SDX55M (0002:01:00.0) and its root port in D0. */
+\t\tpci_save_state(pdev);
 \t\treturn 0;
+\t}
 \tpm_runtime_disable(dev);
 \treturn mhi_pci_runtime_suspend(dev);
 }"""
