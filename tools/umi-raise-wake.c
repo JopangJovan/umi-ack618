@@ -280,8 +280,11 @@ static void *prox_feeder_thread(void *arg)
 		log_msg("prox client connected -> enabling NonUi/Light");
 		if (nonui)
 			ctx->enableS(q, nonui);
-		if (light)
+		if (light) {
 			ctx->enableS(q, light);
+			if (ctx->setRate)
+				ctx->setRate(q, light, 500000); /* 2 Hz is plenty for pocket/darkness check */
+		}
 
 		bool cur_near = false;
 		bool nonui_near = false;
@@ -290,7 +293,7 @@ static void *prox_feeder_thread(void *arg)
 		(void)send(cli, &init_far, sizeof(init_far), MSG_NOSIGNAL);
 
 		while (g_running) {
-			int ident = ctx->looperPoll(250, NULL, NULL, NULL);
+			int ident = ctx->looperPoll(2000, NULL, NULL, NULL);
 			if (ident == 3) {
 				ASensorEvent ev[16];
 				ssize_t n;
