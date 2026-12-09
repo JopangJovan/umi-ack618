@@ -52,8 +52,22 @@ static void q6voice_dai_shutdown(struct snd_pcm_substream *substream,
 	q6voice_stop(v, path, substream->stream);
 }
 
+static int q6voice_dai_prepare(struct snd_pcm_substream *substream,
+			       struct snd_soc_dai *dai)
+{
+	/*
+	 * Hostless voice PCMs never receive userspace pcm_write() frames;
+	 * set stop_threshold = boundary so SNDRV_PCM_IOCTL_START succeeds
+	 * instead of returning -EPIPE in snd_pcm_pre_start().
+	 */
+	if (substream->runtime)
+		substream->runtime->stop_threshold = substream->runtime->boundary;
+	return 0;
+}
+
 static const struct snd_soc_dai_ops q6voice_dai_ops = {
 	.startup = q6voice_dai_startup,
+	.prepare = q6voice_dai_prepare,
 	.shutdown = q6voice_dai_shutdown,
 };
 
