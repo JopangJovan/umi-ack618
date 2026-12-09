@@ -217,7 +217,7 @@ struct q6voice_session *q6cvp_session_create_v3(enum q6voice_path_type path,
 }
 EXPORT_SYMBOL_GPL(q6cvp_session_create_v3);
 
-static int tx_channels = 1;
+static int tx_channels = 2;
 module_param(tx_channels, int, 0644);
 
 int q6cvp_send_channel_info(struct q6voice_session *cvp, bool is_tx)

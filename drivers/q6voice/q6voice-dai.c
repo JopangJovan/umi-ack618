@@ -40,6 +40,57 @@ static void q6voice_dai_shutdown(struct snd_pcm_substream *substream,
 	q6voice_stop(v, path, substream->stream);
 }
 
+static long q6voice_get_kctl_int_locked(struct snd_card *card, const char *name)
+{
+	struct snd_kcontrol *kctl;
+	struct snd_ctl_elem_id id = {
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+	};
+	struct snd_ctl_elem_value *val;
+	long ret = -ENOENT;
+
+	strscpy(id.name, name, sizeof(id.name));
+	kctl = snd_ctl_find_id(card, &id);
+	if (!kctl || !kctl->get)
+		return -ENOENT;
+
+	val = kzalloc(sizeof(*val), GFP_KERNEL);
+	if (!val)
+		return -ENOMEM;
+
+	if (!kctl->get(kctl, val))
+		ret = val->value.integer.value[0];
+	kfree(val);
+	return ret;
+}
+
+static int q6voice_set_kctl_int_locked(struct snd_card *card, const char *name,
+				       long target)
+{
+	struct snd_kcontrol *kctl;
+	struct snd_ctl_elem_id id = {
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+	};
+	struct snd_ctl_elem_value *val;
+	int ret = 0;
+
+	strscpy(id.name, name, sizeof(id.name));
+	kctl = snd_ctl_find_id(card, &id);
+	if (!kctl || !kctl->get || !kctl->put)
+		return -ENOENT;
+
+	val = kzalloc(sizeof(*val), GFP_KERNEL);
+	if (!val)
+		return -ENOMEM;
+
+	if (!kctl->get(kctl, val)) {
+		val->value.integer.value[0] = target;
+		ret = kctl->put(kctl, val);
+	}
+	kfree(val);
+	return ret;
+}
+
 static int q6voice_dai_prepare(struct snd_pcm_substream *substream,
 			       struct snd_soc_dai *dai)
 {
@@ -58,6 +109,25 @@ static int q6voice_dai_prepare(struct snd_pcm_substream *substream,
 	if (path == Q6VOICE_PATH_COUNT) {
 		dev_err(dai->dev, "Invalid DAI ID %u\n", dai->driver->id);
 		return -EINVAL;
+	}
+
+	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE &&
+	    dai->component && dai->component->card &&
+	    dai->component->card->snd_card) {
+		struct snd_card *sc = dai->component->card->snd_card;
+		long dec0, smic0, cap0, mix1, sw1, vol0;
+
+		down_read(&sc->controls_rwsem);
+		dec0 = q6voice_get_kctl_int_locked(sc, "TX DEC0 MUX");
+		smic0 = q6voice_get_kctl_int_locked(sc, "TX SMIC MUX0");
+		cap0 = q6voice_get_kctl_int_locked(sc, "TX_AIF1_CAP Mixer DEC0");
+		mix1 = q6voice_get_kctl_int_locked(sc, "ADC1_MIXER Switch");
+		sw1 = q6voice_get_kctl_int_locked(sc, "ADC1 Switch");
+		vol0 = q6voice_get_kctl_int_locked(sc, "TX_DEC0 Volume");
+		up_read(&sc->controls_rwsem);
+		dev_info(dai->dev,
+			 "TX mic state: DEC0_MUX=%ld SMIC0=%ld AIF1_DEC0=%ld ADC1_MIX=%ld ADC1_SW=%ld DEC0_VOL=%ld\n",
+			 dec0, smic0, cap0, mix1, sw1, vol0);
 	}
 
 	/*
@@ -254,35 +324,9 @@ static int q6voice_put_topology_kctrl(struct snd_kcontrol *kcontrol,
 	return 1;
 }
 
-static long q6voice_rx_gain_vals[3] = { 5, 0x11c05000, 20 };
+static long q6voice_rx_gain_vals[3] = { 0, 0x11c05000, 20 };
 static long q6voice_tx_mute_vals[3] = { 0, 0x11c05000, 20 };
-
-static int q6voice_set_amp_analog_vol(struct snd_card *card, const char *name,
-				      long target)
-{
-	struct snd_kcontrol *kctl;
-	struct snd_ctl_elem_id id = {
-		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
-	};
-	struct snd_ctl_elem_value *val;
-	int ret = 0;
-
-	strscpy(id.name, name, sizeof(id.name));
-	kctl = snd_ctl_find_id(card, &id);
-	if (!kctl || !kctl->get || !kctl->put)
-		return -ENOENT;
-
-	val = kzalloc(sizeof(*val), GFP_KERNEL);
-	if (!val)
-		return -ENOMEM;
-
-	if (!kctl->get(kctl, val) && val->value.integer.value[0] > 0) {
-		val->value.integer.value[0] = target;
-		ret = kctl->put(kctl, val);
-	}
-	kfree(val);
-	return ret;
-}
+static long q6voice_rx_mute_vals[3] = { 0, 0x11c05000, 20 };
 
 static int q6voice_rx_gain_info(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_info *uinfo)
@@ -311,28 +355,43 @@ static int q6voice_rx_gain_put(struct snd_kcontrol *kcontrol,
 	long step = ucontrol->value.integer.value[0];
 	long vsid = ucontrol->value.integer.value[1];
 	long ramp = ucontrol->value.integer.value[2];
-	long vol;
+	long inv, dig, ana;
+	bool speaker;
 	int i;
 
 	for (i = 0; i < 3; i++)
 		q6voice_rx_gain_vals[i] = ucontrol->value.integer.value[i];
 
-	/* Map HAL volume step (0..5 or 0..7) to cs35l41 Analog PCM Volume (1..14) */
-	if (step > 10) {
-		/* Millibel attenuation (e.g. 0..2000): invert */
-		vol = clamp_t(long, 14 - (step / 150), 1, 14);
-	} else {
-		vol = clamp_t(long, 1 + step * 2, 1, 14);
-	}
-
-	dev_info(c->dev, "Voice Rx Gain step=%ld vsid=0x%lx ramp=%ld -> amp_vol=%ld\n",
-		 step, vsid, ramp, vol);
+	/*
+	 * Qualcomm audio HAL sends step=0 for MAX volume (level 9) and
+	 * step=8 for MIN volume (level 1), or millibel attenuation (>10).
+	 */
+	if (step > 10)
+		inv = clamp_t(long, 8 - (step / 250), 0, 8);
+	else
+		inv = clamp_t(long, 8 - step, 0, 8);
 
 	if (c->card && c->card->snd_card) {
-		q6voice_set_amp_analog_vol(c->card->snd_card,
-					   "LCV Analog PCM Volume", vol);
-		q6voice_set_amp_analog_vol(c->card->snd_card,
-					   "RCV Analog PCM Volume", vol);
+		struct snd_card *sc = c->card->snd_card;
+		long rcv_ana = q6voice_get_kctl_int_locked(sc, "RCV Analog PCM Volume");
+
+		speaker = (rcv_ana > 0);
+		if (speaker) {
+			dig = 593 + inv * 28; /* -28 dB .. 0 dB */
+			ana = 2 + (inv * 10) / 8; /* 2 .. 12 */
+			q6voice_set_kctl_int_locked(sc, "LCV Digital PCM Volume", dig);
+			q6voice_set_kctl_int_locked(sc, "RCV Digital PCM Volume", dig);
+			q6voice_set_kctl_int_locked(sc, "LCV Analog PCM Volume", ana);
+			q6voice_set_kctl_int_locked(sc, "RCV Analog PCM Volume", ana);
+		} else {
+			dig = 520 + inv * 28; /* -37 dB .. -9 dB */
+			ana = 1 + (inv * 5) / 8; /* 1 .. 6 */
+			q6voice_set_kctl_int_locked(sc, "LCV Digital PCM Volume", dig);
+			q6voice_set_kctl_int_locked(sc, "LCV Analog PCM Volume", ana);
+		}
+		dev_info(c->dev,
+			 "Voice Rx Gain step=%ld inv=%ld mode=%s vsid=0x%lx ramp=%ld -> dig=%ld ana=%ld\n",
+			 step, inv, speaker ? "spk" : "ear", vsid, ramp, dig, ana);
 	}
 	return 1;
 }
@@ -374,6 +433,33 @@ static int q6voice_tx_mute_put(struct snd_kcontrol *kcontrol,
 	return 1;
 }
 
+static int q6voice_rx_mute_get(struct snd_kcontrol *kcontrol,
+			       struct snd_ctl_elem_value *ucontrol)
+{
+	int i;
+
+	for (i = 0; i < 3; i++)
+		ucontrol->value.integer.value[i] = q6voice_rx_mute_vals[i];
+	return 0;
+}
+
+static int q6voice_rx_mute_put(struct snd_kcontrol *kcontrol,
+			       struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct q6voice *v = snd_soc_component_get_drvdata(c);
+	bool mute = !!ucontrol->value.integer.value[0];
+	int i;
+
+	for (i = 0; i < 3; i++)
+		q6voice_rx_mute_vals[i] = ucontrol->value.integer.value[i];
+
+	dev_info(c->dev, "Voice Rx Device Mute=%d vsid=0x%lx\n",
+		 mute, ucontrol->value.integer.value[1]);
+	q6voice_set_rx_mute(v, Q6VOICE_PATH_VOICEMMODE1, mute);
+	return 1;
+}
+
 static const struct snd_kcontrol_new q6voice_kcontrols[] = {
 	SOC_SINGLE_EXT("VoiceMMode1 TX Topology", VOICEMMODE1, 1, S32_MAX, 0,
 		       q6voice_get_topology_kctrl, q6voice_put_topology_kctrl),
@@ -392,6 +478,13 @@ static const struct snd_kcontrol_new q6voice_kcontrols[] = {
 		.info = q6voice_tx_mute_info,
 		.get = q6voice_tx_mute_get,
 		.put = q6voice_tx_mute_put,
+	},
+	{
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+		.name = "Voice Rx Device Mute",
+		.info = q6voice_tx_mute_info,
+		.get = q6voice_rx_mute_get,
+		.put = q6voice_rx_mute_put,
 	},
 };
 
