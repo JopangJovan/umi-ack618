@@ -353,6 +353,21 @@ void q6voice_set_topology(struct q6voice *v, enum q6voice_path_type path,
 }
 EXPORT_SYMBOL_GPL(q6voice_set_topology);
 
+int q6voice_set_tx_mute(struct q6voice *v, enum q6voice_path_type path,
+			bool mute)
+{
+	struct q6voice_path *p = &v->paths[path];
+	int ret = 0;
+
+	mutex_lock(&p->lock);
+	if (p->runtime && p->runtime->sessions[Q6VOICE_SERVICE_CVP])
+		ret = q6cvp_set_mute(p->runtime->sessions[Q6VOICE_SERVICE_CVP],
+				     true, mute);
+	mutex_unlock(&p->lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(q6voice_set_tx_mute);
+
 MODULE_AUTHOR("Stephan Gerhold <stephan@gerhold.net>");
 MODULE_DESCRIPTION("Q6Voice driver");
 MODULE_LICENSE("GPL");

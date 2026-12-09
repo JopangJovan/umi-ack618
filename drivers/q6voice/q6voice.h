@@ -29,5 +29,7 @@ u32 q6voice_get_topology(struct q6voice *v, enum q6voice_path_type path,
 			 bool capture);
 void q6voice_set_topology(struct q6voice *v, enum q6voice_path_type path,
 			  bool capture, u32 topo);
+int q6voice_set_tx_mute(struct q6voice *v, enum q6voice_path_type path,
+			bool mute);
 
 #endif /* _Q6_VOICE_H */

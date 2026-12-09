@@ -5,6 +5,7 @@
 #include <linux/limits.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/slab.h>
 #include <sound/soc.h>
 #include <dt-bindings/sound/qcom,q6afe.h>
 #include <dt-bindings/sound/qcom,q6voice.h>
@@ -253,11 +254,145 @@ static int q6voice_put_topology_kctrl(struct snd_kcontrol *kcontrol,
 	return 1;
 }
 
+static long q6voice_rx_gain_vals[3] = { 5, 0x11c05000, 20 };
+static long q6voice_tx_mute_vals[3] = { 0, 0x11c05000, 20 };
+
+static int q6voice_set_amp_analog_vol(struct snd_card *card, const char *name,
+				      long target)
+{
+	struct snd_kcontrol *kctl;
+	struct snd_ctl_elem_id id = {
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+	};
+	struct snd_ctl_elem_value *val;
+	int ret = 0;
+
+	strscpy(id.name, name, sizeof(id.name));
+	kctl = snd_ctl_find_id(card, &id);
+	if (!kctl || !kctl->get || !kctl->put)
+		return -ENOENT;
+
+	val = kzalloc(sizeof(*val), GFP_KERNEL);
+	if (!val)
+		return -ENOMEM;
+
+	if (!kctl->get(kctl, val) && val->value.integer.value[0] > 0) {
+		val->value.integer.value[0] = target;
+		ret = kctl->put(kctl, val);
+	}
+	kfree(val);
+	return ret;
+}
+
+static int q6voice_rx_gain_info(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_info *uinfo)
+{
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
+	uinfo->count = 3;
+	uinfo->value.integer.min = 0;
+	uinfo->value.integer.max = S32_MAX;
+	return 0;
+}
+
+static int q6voice_rx_gain_get(struct snd_kcontrol *kcontrol,
+			       struct snd_ctl_elem_value *ucontrol)
+{
+	int i;
+
+	for (i = 0; i < 3; i++)
+		ucontrol->value.integer.value[i] = q6voice_rx_gain_vals[i];
+	return 0;
+}
+
+static int q6voice_rx_gain_put(struct snd_kcontrol *kcontrol,
+			       struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	long step = ucontrol->value.integer.value[0];
+	long vsid = ucontrol->value.integer.value[1];
+	long ramp = ucontrol->value.integer.value[2];
+	long vol;
+	int i;
+
+	for (i = 0; i < 3; i++)
+		q6voice_rx_gain_vals[i] = ucontrol->value.integer.value[i];
+
+	/* Map HAL volume step (0..5 or 0..7) to cs35l41 Analog PCM Volume (1..14) */
+	if (step > 10) {
+		/* Millibel attenuation (e.g. 0..2000): invert */
+		vol = clamp_t(long, 14 - (step / 150), 1, 14);
+	} else {
+		vol = clamp_t(long, 1 + step * 2, 1, 14);
+	}
+
+	dev_info(c->dev, "Voice Rx Gain step=%ld vsid=0x%lx ramp=%ld -> amp_vol=%ld\n",
+		 step, vsid, ramp, vol);
+
+	if (c->card && c->card->snd_card) {
+		q6voice_set_amp_analog_vol(c->card->snd_card,
+					   "LCV Analog PCM Volume", vol);
+		q6voice_set_amp_analog_vol(c->card->snd_card,
+					   "RCV Analog PCM Volume", vol);
+	}
+	return 1;
+}
+
+static int q6voice_tx_mute_info(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_info *uinfo)
+{
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
+	uinfo->count = 3;
+	uinfo->value.integer.min = 0;
+	uinfo->value.integer.max = S32_MAX;
+	return 0;
+}
+
+static int q6voice_tx_mute_get(struct snd_kcontrol *kcontrol,
+			       struct snd_ctl_elem_value *ucontrol)
+{
+	int i;
+
+	for (i = 0; i < 3; i++)
+		ucontrol->value.integer.value[i] = q6voice_tx_mute_vals[i];
+	return 0;
+}
+
+static int q6voice_tx_mute_put(struct snd_kcontrol *kcontrol,
+			       struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct q6voice *v = snd_soc_component_get_drvdata(c);
+	bool mute = !!ucontrol->value.integer.value[0];
+	int i;
+
+	for (i = 0; i < 3; i++)
+		q6voice_tx_mute_vals[i] = ucontrol->value.integer.value[i];
+
+	dev_info(c->dev, "Voice Tx Mute=%d vsid=0x%lx\n",
+		 mute, ucontrol->value.integer.value[1]);
+	q6voice_set_tx_mute(v, Q6VOICE_PATH_VOICEMMODE1, mute);
+	return 1;
+}
+
 static const struct snd_kcontrol_new q6voice_kcontrols[] = {
 	SOC_SINGLE_EXT("VoiceMMode1 TX Topology", VOICEMMODE1, 1, S32_MAX, 0,
 		       q6voice_get_topology_kctrl, q6voice_put_topology_kctrl),
 	SOC_SINGLE_EXT("VoiceMMode1 RX Topology", VOICEMMODE1, 0, S32_MAX, 0,
 		       q6voice_get_topology_kctrl, q6voice_put_topology_kctrl),
+	{
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+		.name = "Voice Rx Gain",
+		.info = q6voice_rx_gain_info,
+		.get = q6voice_rx_gain_get,
+		.put = q6voice_rx_gain_put,
+	},
+	{
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+		.name = "Voice Tx Mute",
+		.info = q6voice_tx_mute_info,
+		.get = q6voice_tx_mute_get,
+		.put = q6voice_tx_mute_put,
+	},
 };
 
 static const struct snd_kcontrol_new cs_voice_tx_mixer_controls[] = {

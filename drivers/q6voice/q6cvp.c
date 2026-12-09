@@ -217,9 +217,13 @@ struct q6voice_session *q6cvp_session_create_v3(enum q6voice_path_type path,
 }
 EXPORT_SYMBOL_GPL(q6cvp_session_create_v3);
 
+static int tx_channels = 1;
+module_param(tx_channels, int, 0644);
+
 int q6cvp_send_channel_info(struct q6voice_session *cvp, bool is_tx)
 {
 	struct vss_icommon_cmd_set_param_v2_cmd cmd = {};
+	int nch = is_tx ? (tx_channels == 2 ? 2 : 1) : 2;
 
 	cmd.hdr.pkt_size = offsetof(struct vss_icommon_cmd_set_param_v2_cmd,
 				    param_data.channel_info)
@@ -236,10 +240,10 @@ int q6cvp_send_channel_info(struct q6voice_session *cvp, bool is_tx)
 	cmd.param_data.param_size = sizeof(struct vss_param_vocproc_dev_channel_info);
 	cmd.param_data.reserved = 0;
 
-	cmd.param_data.channel_info.num_channels = 2;
+	cmd.param_data.channel_info.num_channels = nch;
 	cmd.param_data.channel_info.bits_per_sample = 16;
 	cmd.param_data.channel_info.channel_mapping[0] = 1;
-	cmd.param_data.channel_info.channel_mapping[1] = 2;
+	cmd.param_data.channel_info.channel_mapping[1] = (nch > 1) ? 2 : 0;
 
 	cmd.param_data.channel_info.channel_mapping[2] = 0;
 	cmd.param_data.channel_info.channel_mapping[3] = 0;
@@ -255,6 +259,7 @@ EXPORT_SYMBOL_GPL(q6cvp_send_channel_info);
 int q6cvp_send_media_format(struct q6voice_session *cvp, int port_id, bool is_tx)
 {
 	struct vss_icommon_cmd_set_param_v2_cmd cmd = {};
+	int nch = is_tx ? (tx_channels == 2 ? 2 : 1) : 2;
 
 	cmd.hdr.pkt_size = offsetof(struct vss_icommon_cmd_set_param_v2_cmd,
 				    param_data.media_format_info)
@@ -273,11 +278,11 @@ int q6cvp_send_media_format(struct q6voice_session *cvp, int port_id, bool is_tx
 
 	cmd.param_data.media_format_info.port_id = port_id;
 
-	cmd.param_data.media_format_info.num_channels = 2;
+	cmd.param_data.media_format_info.num_channels = nch;
 	cmd.param_data.media_format_info.bits_per_sample = 16;
 	cmd.param_data.media_format_info.sample_rate = 48000;
 	cmd.param_data.media_format_info.channel_mapping[0] = 1;
-	cmd.param_data.media_format_info.channel_mapping[1] = 2;
+	cmd.param_data.media_format_info.channel_mapping[1] = (nch > 1) ? 2 : 0;
 
 	cmd.param_data.media_format_info.channel_mapping[2] = 0;
 	cmd.param_data.media_format_info.channel_mapping[3] = 0;
