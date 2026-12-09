@@ -319,10 +319,16 @@ static void *prox_feeder_thread(void *arg)
 
 		while (g_running) {
 			int ident = ctx->looperPoll(2000, NULL, NULL, NULL);
+			if (ident == -4) { /* ALOOPER_POLL_ERROR */
+				g_running = 0;
+				break;
+			}
 			if (ident == 3) {
 				ASensorEvent ev[16];
 				ssize_t n;
+				int got = 0;
 				while ((n = ctx->getEvents(q, ev, 16)) > 0) {
+					got += (int)n;
 					for (ssize_t i = 0; i < n; i++) {
 						float v0 = ev[i].data[0];
 						if (ev[i].type == SENSOR_TYPE_XIAOMI_NONUI) {
@@ -360,6 +366,13 @@ static void *prox_feeder_thread(void *arg)
 							if (send(cli, &dist, sizeof(dist), MSG_NOSIGNAL) != (ssize_t)sizeof(dist))
 								goto disconnected;
 						}
+					}
+				}
+				if (n < 0 || got == 0) {
+					usleep(50000);
+					if (n < 0) {
+						g_running = 0;
+						break;
 					}
 				}
 			} else {
@@ -604,10 +617,16 @@ static int run_daemon(void)
 
 	while (g_running) {
 		int ident = looperPoll(-1, NULL, NULL, NULL);
+		if (ident == -4) { /* ALOOPER_POLL_ERROR */
+			log_msg("main looper error -> exiting for clean restart");
+			break;
+		}
 		if (ident == 1) {
 			ASensorEvent ev[8];
 			ssize_t n;
+			int got = 0;
 			while ((n = getEvents(q, ev, 8)) > 0) {
+				got += (int)n;
 				for (ssize_t i = 0; i < n; i++) {
 					log_msg("pickup event: type=%d val0=%.2f val1=%.2f screen_off=%d",
 						ev[i].type, ev[i].data[0], ev[i].data[1],
@@ -615,6 +634,10 @@ static int run_daemon(void)
 					if (ev[i].data[0] == 1.0f && is_screen_off() && is_raise_to_wake_enabled())
 						wakeup_screen();
 				}
+			}
+			if (n < 0 || got == 0) {
+				log_msg("sensorservice disconnected (n=%zd) -> exiting for restart", n);
+				break;
 			}
 		}
 	}
