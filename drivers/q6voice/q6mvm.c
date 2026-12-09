@@ -224,10 +224,8 @@ static void q6mvm_setup_mailbox(void)
 		 "voice_mhi: mailbox config adsp=0x%llx pcie=0x%llx size=0x%x status=0x%x\n",
 		 (u64)cmd.mailbox_mem_address_adsp, (u64)q6mvm_mb_pcie,
 		 VOICE_MHI_MAILBOX_SIZE, q6mvm_mb_status);
-	if (q6mvm_mb_status == 0) {
+	if (q6mvm_mb_status == 0)
 		q6mvm_mb_configured = true;
-		mhi_sat_dump_rings();
-	}
 }
 
 static void q6mvm_mb_work_fn(struct work_struct *work)

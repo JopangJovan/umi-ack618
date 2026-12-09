@@ -111,25 +111,6 @@ static int q6voice_dai_prepare(struct snd_pcm_substream *substream,
 		return -EINVAL;
 	}
 
-	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE &&
-	    dai->component && dai->component->card &&
-	    dai->component->card->snd_card) {
-		struct snd_card *sc = dai->component->card->snd_card;
-		long dec0, smic0, cap0, mix1, sw1, vol0;
-
-		down_read(&sc->controls_rwsem);
-		dec0 = q6voice_get_kctl_int_locked(sc, "TX DEC0 MUX");
-		smic0 = q6voice_get_kctl_int_locked(sc, "TX SMIC MUX0");
-		cap0 = q6voice_get_kctl_int_locked(sc, "TX_AIF1_CAP Mixer DEC0");
-		mix1 = q6voice_get_kctl_int_locked(sc, "ADC1_MIXER Switch");
-		sw1 = q6voice_get_kctl_int_locked(sc, "ADC1 Switch");
-		vol0 = q6voice_get_kctl_int_locked(sc, "TX_DEC0 Volume");
-		up_read(&sc->controls_rwsem);
-		dev_info(dai->dev,
-			 "TX mic state: DEC0_MUX=%ld SMIC0=%ld AIF1_DEC0=%ld ADC1_MIX=%ld ADC1_SW=%ld DEC0_VOL=%ld\n",
-			 dec0, smic0, cap0, mix1, sw1, vol0);
-	}
-
 	/*
 	 * Start Q6Voice in prepare() (after dpcm_be_dai_prepare() has already
 	 * started the AFE backend ports TERTIARY_MI2S_RX / TX_CODEC_DMA_TX_3).

@@ -199,7 +199,6 @@ static void q6voice_path_stop(struct q6voice_path *p)
 	int ret;
 
 	dev_info(dev, "stop path %d\n", p->type);
-	q6mvm_dump_mailbox();
 
 	ret = q6mvm_start(mvm, false);
 	if (ret)
@@ -292,8 +291,8 @@ struct q6voice *q6voice_create(struct device *dev, bool cvd_v2_3)
 
 		p->v = v;
 		p->type = path;
-		p->tx_topo = VSS_IVOCPROC_TOPOLOGY_ID_TX_SM_ECNS;
-		p->rx_topo = VSS_IVOCPROC_TOPOLOGY_ID_RX_DEFAULT;
+		p->tx_topo = VSS_IVOCPROC_TOPOLOGY_ID_NONE;
+		p->rx_topo = VSS_IVOCPROC_TOPOLOGY_ID_NONE;
 		mutex_init(&p->lock);
 	}
 
