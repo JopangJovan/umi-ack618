@@ -66,7 +66,7 @@ old_hwip = """\tMHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 128, 4),
 new_hwip = """\t{
 \t\t.num = 50,
 \t\t.name = "ADSP_0",
-\t\t.num_elements = 0,
+\t\t.num_elements = 64,
 \t\t.event_ring = 4,
 \t\t.dir = DMA_FROM_DEVICE,
 \t\t.ee_mask = BIT(MHI_EE_AMSS),
@@ -76,7 +76,7 @@ new_hwip = """\t{
 \t{
 \t\t.num = 51,
 \t\t.name = "ADSP_1",
-\t\t.num_elements = 0,
+\t\t.num_elements = 64,
 \t\t.event_ring = 4,
 \t\t.dir = DMA_FROM_DEVICE,
 \t\t.ee_mask = BIT(MHI_EE_AMSS),
@@ -86,7 +86,7 @@ new_hwip = """\t{
 \t{
 \t\t.num = 70,
 \t\t.name = "ADSP_2",
-\t\t.num_elements = 0,
+\t\t.num_elements = 64,
 \t\t.event_ring = 4,
 \t\t.dir = DMA_FROM_DEVICE,
 \t\t.ee_mask = BIT(MHI_EE_AMSS),
@@ -96,7 +96,7 @@ new_hwip = """\t{
 \t{
 \t\t.num = 71,
 \t\t.name = "ADSP_3",
-\t\t.num_elements = 0,
+\t\t.num_elements = 64,
 \t\t.event_ring = 4,
 \t\t.dir = DMA_FROM_DEVICE,
 \t\t.ee_mask = BIT(MHI_EE_AMSS),
