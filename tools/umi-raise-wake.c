@@ -38,6 +38,7 @@
 #define SENSOR_TYPE_XIAOMI_PICKUP      33171036
 #define SENSOR_TYPE_XIAOMI_SCREEN_DOWN 33171037
 #define SENSOR_TYPE_XIAOMI_NONUI       33171027
+#define SENSOR_TYPE_XIAOMI_SAR_ALGO    33171028
 #define SENSOR_TYPE_XIAOMI_AOD         33171029
 #define SENSOR_TYPE_XIAOMI_BACK_LUX    33171055
 #define SENSOR_TYPE_LIGHT              5
@@ -248,11 +249,12 @@ static void *prox_feeder_thread(void *arg)
 	struct imu_feeder_ctx *ctx = (struct imu_feeder_ctx *)arg;
 	const ASensor *nonui = find_sensor_by_type(ctx, SENSOR_TYPE_XIAOMI_NONUI, true);
 	const ASensor *scrdn = find_sensor_by_type(ctx, SENSOR_TYPE_XIAOMI_SCREEN_DOWN, true);
+	const ASensor *sar   = find_sensor_by_type(ctx, SENSOR_TYPE_XIAOMI_SAR_ALGO, true);
 	const ASensor *light = find_sensor_by_type(ctx, SENSOR_TYPE_LIGHT, true);
 	const ASensor *blux  = find_sensor_by_type(ctx, SENSOR_TYPE_XIAOMI_BACK_LUX, false);
 
-	if (!nonui && !scrdn && !light) {
-		log_msg("prox: no nonui/screen_down/light sensors found");
+	if (!nonui && !scrdn && !sar && !light) {
+		log_msg("prox: no nonui/screen_down/sar/light sensors found");
 		return NULL;
 	}
 
@@ -270,8 +272,8 @@ static void *prox_feeder_thread(void *arg)
 		return NULL;
 	}
 	chmod(PROX_SOCK_PATH, 0666);
-	log_msg("prox socket ready (%s, nonui=%d scrdn=%d light=%d blux=%d)",
-		PROX_SOCK_PATH, nonui ? 1 : 0, scrdn ? 1 : 0, light ? 1 : 0, blux ? 1 : 0);
+	log_msg("prox socket ready (%s, nonui=%d scrdn=%d sar=%d light=%d blux=%d)",
+		PROX_SOCK_PATH, nonui ? 1 : 0, scrdn ? 1 : 0, sar ? 1 : 0, light ? 1 : 0, blux ? 1 : 0);
 
 	ALooper *looper = ctx->looperPrep(1);
 	ASensorEventQueue *q = ctx->createQ(ctx->mgr, looper, 3, NULL, NULL);
@@ -286,11 +288,13 @@ static void *prox_feeder_thread(void *arg)
 			usleep(100000);
 			continue;
 		}
-		log_msg("prox client connected -> enabling NonUi/ScreenDown/Light/BackLux");
+		log_msg("prox client connected -> enabling NonUi/ScreenDown/SAR/Light/BackLux");
 		if (nonui)
 			ctx->enableS(q, nonui);
 		if (scrdn)
 			ctx->enableS(q, scrdn);
+		if (sar)
+			ctx->enableS(q, sar);
 		if (light) {
 			ctx->enableS(q, light);
 			if (ctx->setRate)
@@ -305,6 +309,7 @@ static void *prox_feeder_thread(void *arg)
 		bool cur_near = false;
 		bool nonui_near = false;
 		bool scrdn_near = false;
+		bool sar_near = false;
 		bool light_near = false;
 		float front_lux = -1.0f;
 		float back_lux = 0.0f;
@@ -324,6 +329,8 @@ static void *prox_feeder_thread(void *arg)
 							nonui_near = (v0 >= 1.0f);
 						} else if (ev[i].type == SENSOR_TYPE_XIAOMI_SCREEN_DOWN) {
 							scrdn_near = (v0 >= 1.0f);
+						} else if (ev[i].type == SENSOR_TYPE_XIAOMI_SAR_ALGO) {
+							sar_near = (v0 >= 1.0f);
 						} else if (ev[i].type == SENSOR_TYPE_XIAOMI_BACK_LUX) {
 							back_lux = v0;
 							if (front_lux >= 0.0f && front_lux <= 0.5f && back_lux >= 2.0f)
@@ -341,14 +348,15 @@ static void *prox_feeder_thread(void *arg)
 								light_near = true;
 							}
 						}
-						bool next_near = (nonui_near || scrdn_near || light_near);
+						bool dark_front = (front_lux >= 0.0f && front_lux <= 0.5f);
+						bool next_near = (nonui_near || scrdn_near || light_near || (sar_near && dark_front));
 						if (next_near != cur_near) {
 							cur_near = next_near;
 							float dist = cur_near ? 0.0f : 5.0f;
-							log_msg("prox -> %s (nonui=%d scrdn=%d light=%d fl=%.1f bl=%.1f)",
+							log_msg("prox -> %s (nonui=%d scrdn=%d sar=%d light=%d fl=%.1f bl=%.1f)",
 								cur_near ? "NEAR(0)" : "FAR(5)",
 								nonui_near ? 1 : 0, scrdn_near ? 1 : 0,
-								light_near ? 1 : 0, front_lux, back_lux);
+								sar_near ? 1 : 0, light_near ? 1 : 0, front_lux, back_lux);
 							if (send(cli, &dist, sizeof(dist), MSG_NOSIGNAL) != (ssize_t)sizeof(dist))
 								goto disconnected;
 						}
@@ -365,6 +373,8 @@ disconnected:
 			ctx->disableS(q, nonui);
 		if (scrdn && ctx->disableS)
 			ctx->disableS(q, scrdn);
+		if (sar && ctx->disableS)
+			ctx->disableS(q, sar);
 		if (light && ctx->disableS)
 			ctx->disableS(q, light);
 		if (blux && ctx->disableS)
