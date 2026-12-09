@@ -63,11 +63,74 @@ if old_ipcr in s:
 
 old_hwip = """\tMHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 128, 4),
 \tMHI_CHANNEL_CONFIG_HW_DL(101, "IP_HW0", 128, 5),"""
-new_hwip = """\tMHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 512, 4),
-\tMHI_CHANNEL_CONFIG_HW_DL(101, "IP_HW0", 512, 5),"""
+new_hwip = """\t{
+\t\t.num = 50,
+\t\t.name = "ADSP_0",
+\t\t.num_elements = 0,
+\t\t.event_ring = 4,
+\t\t.dir = DMA_FROM_DEVICE,
+\t\t.ee_mask = BIT(MHI_EE_AMSS),
+\t\t.doorbell = MHI_DB_BRST_DISABLE,
+\t\t.offload_channel = true,
+\t},
+\t{
+\t\t.num = 51,
+\t\t.name = "ADSP_1",
+\t\t.num_elements = 0,
+\t\t.event_ring = 4,
+\t\t.dir = DMA_FROM_DEVICE,
+\t\t.ee_mask = BIT(MHI_EE_AMSS),
+\t\t.doorbell = MHI_DB_BRST_DISABLE,
+\t\t.offload_channel = true,
+\t},
+\t{
+\t\t.num = 70,
+\t\t.name = "ADSP_2",
+\t\t.num_elements = 0,
+\t\t.event_ring = 4,
+\t\t.dir = DMA_FROM_DEVICE,
+\t\t.ee_mask = BIT(MHI_EE_AMSS),
+\t\t.doorbell = MHI_DB_BRST_DISABLE,
+\t\t.offload_channel = true,
+\t},
+\t{
+\t\t.num = 71,
+\t\t.name = "ADSP_3",
+\t\t.num_elements = 0,
+\t\t.event_ring = 4,
+\t\t.dir = DMA_FROM_DEVICE,
+\t\t.ee_mask = BIT(MHI_EE_AMSS),
+\t\t.doorbell = MHI_DB_BRST_DISABLE,
+\t\t.offload_channel = true,
+\t},
+\tMHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 512, 5),
+\tMHI_CHANNEL_CONFIG_HW_DL(101, "IP_HW0", 512, 6),"""
 if old_hwip in s:
     s = s.replace(old_hwip, new_hwip, 1)
-    print("Increased IP_HW0 (100/101) descriptors 128 -> 512 (stock umi parity)")
+    print("Added ADSP_0..3 offload channels (50/51/70/71, er=4) and IP_HW0 (512 desc, er=5/6)")
+
+old_ev = """\t/* Hardware channels request dedicated hardware event rings */
+\tMHI_EVENT_CONFIG_HW_DATA(4, 1024, 100),
+\tMHI_EVENT_CONFIG_HW_DATA(5, 2048, 101)"""
+new_ev = """\t/* Offload SW event ring 4 for SM8250 ADSP mhi_satellite (ADSP_0..3) */
+\t{
+\t\t.num_elements = 512,
+\t\t.irq_moderation_ms = 5,
+\t\t.irq = 0,
+\t\t.channel = U32_MAX,
+\t\t.priority = 1,
+\t\t.mode = MHI_DB_BRST_ENABLE,
+\t\t.data_type = MHI_ER_DATA,
+\t\t.hardware_event = false,
+\t\t.client_managed = true,
+\t\t.offload_channel = true,
+\t},
+\t/* Hardware channels request dedicated hardware event rings */
+\tMHI_EVENT_CONFIG_HW_DATA(5, 1024, 100),
+\tMHI_EVENT_CONFIG_HW_DATA(6, 2048, 101)"""
+if old_ev in s:
+    s = s.replace(old_ev, new_ev, 1)
+    print("Added ADSP offload event ring 4 and shifted IP_HW0 event rings to 5/6")
 
 old_died = '\t\tdev_err(mhi_cntrl->cntrl_dev, "Device died\\n");'
 new_died = '\t\tdev_err(mhi_cntrl->cntrl_dev, "Device died (ee=%d state=%d)\\n", mhi_get_exec_env(mhi_cntrl), mhi_get_mhi_state(mhi_cntrl));'
@@ -390,3 +453,66 @@ if "mhi_umi_send_sfr_cfg" not in pm:
 
     pm_p.write_text(pm)
     print("Wired mhi_umi_send_sfr_cfg & mhi_umi_dump_sfr in pm.c")
+
+# 5. Export mhi_device_get_er_index() and mhi_sat_update_ctxt() for mhi_satellite
+mhi_h_p = src_root / "include/linux/mhi.h"
+mh = mhi_h_p.read_text()
+if "mhi_sat_update_ctxt" not in mh:
+    anchor_h = "void mhi_unprepare_from_transfer(struct mhi_device *mhi_dev);"
+    if anchor_h not in mh:
+        raise SystemExit("Could not find mhi_unprepare_from_transfer in include/linux/mhi.h")
+    mh = mh.replace(
+        anchor_h,
+        anchor_h
+        + "\nint mhi_device_get_er_index(struct mhi_device *mhi_dev);"
+        + "\nint mhi_sat_update_ctxt(struct mhi_device *mhi_dev, bool is_er, const void *ctxt, size_t len);",
+        1,
+    )
+    mhi_h_p.write_text(mh)
+    print("Declared mhi_device_get_er_index & mhi_sat_update_ctxt in include/linux/mhi.h")
+
+init_p = src_root / "drivers/bus/mhi/host/init.c"
+ic = init_p.read_text()
+if "mhi_sat_update_ctxt" not in ic:
+    sat_helpers = """
+int mhi_device_get_er_index(struct mhi_device *mhi_dev)
+{
+\tif (!mhi_dev || !mhi_dev->dl_chan)
+\t\treturn -EINVAL;
+\treturn mhi_dev->dl_chan->er_index;
+}
+EXPORT_SYMBOL_GPL(mhi_device_get_er_index);
+
+int mhi_sat_update_ctxt(struct mhi_device *mhi_dev, bool is_er,
+\t\t\tconst void *ctxt, size_t len)
+{
+\tstruct mhi_controller *mhi_cntrl;
+\tstruct mhi_chan *mhi_chan;
+
+\tif (!mhi_dev || !mhi_dev->mhi_cntrl || !mhi_dev->dl_chan ||
+\t    !mhi_dev->mhi_cntrl->mhi_ctxt)
+\t\treturn -EINVAL;
+
+\tmhi_cntrl = mhi_dev->mhi_cntrl;
+\tmhi_chan = mhi_dev->dl_chan;
+
+\tif (is_er) {
+\t\tstruct mhi_event_ctxt *er_ctxt =
+\t\t\t&mhi_cntrl->mhi_ctxt->er_ctxt[mhi_chan->er_index];
+\t\tif (len != sizeof(*er_ctxt))
+\t\t\treturn -EINVAL;
+\t\tmemcpy(er_ctxt, ctxt, len);
+\t} else {
+\t\tstruct mhi_chan_ctxt *ch_ctxt =
+\t\t\t&mhi_cntrl->mhi_ctxt->chan_ctxt[mhi_chan->chan];
+\t\tif (len != sizeof(*ch_ctxt))
+\t\t\treturn -EINVAL;
+\t\tmemcpy(ch_ctxt, ctxt, len);
+\t}
+\treturn 0;
+}
+EXPORT_SYMBOL_GPL(mhi_sat_update_ctxt);
+"""
+    ic = ic + "\n" + sat_helpers
+    init_p.write_text(ic)
+    print("Exported mhi_device_get_er_index & mhi_sat_update_ctxt in drivers/bus/mhi/host/init.c")
