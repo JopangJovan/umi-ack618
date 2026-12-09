@@ -301,6 +301,49 @@ int q6cvp_topology_commit(struct q6voice_session *cvp)
 }
 EXPORT_SYMBOL_GPL(q6cvp_topology_commit);
 
+#define AUDPROC_MODULE_ID_MFC			0x00010912
+#define AUDPROC_PARAM_ID_MFC_OUTPUT_MEDIA_FMT	0x00010913
+
+struct vss_param_mfc_config_info {
+	u32 sample_rate;
+	u16 bits_per_sample;
+	u16 num_channels;
+	u16 channel_type[8];
+} __packed;
+
+struct vss_icommon_cmd_set_mfc_v2_cmd {
+	struct apr_hdr hdr;
+	u32 mem_handle;
+	u64 mem_address;
+	u32 mem_size;
+	u32 module_id;
+	u32 param_id;
+	u16 param_size;
+	u16 reserved;
+	struct vss_param_mfc_config_info info;
+} __packed;
+
+int q6cvp_send_mfc_config(struct q6voice_session *cvp)
+{
+	struct vss_icommon_cmd_set_mfc_v2_cmd cmd = {};
+
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.opcode = VSS_ICOMMON_CMD_SET_PARAM_V2;
+	cmd.mem_handle = 0;
+	cmd.mem_size = sizeof(cmd) - offsetof(struct vss_icommon_cmd_set_mfc_v2_cmd, module_id);
+	cmd.module_id = AUDPROC_MODULE_ID_MFC;
+	cmd.param_id = AUDPROC_PARAM_ID_MFC_OUTPUT_MEDIA_FMT;
+	cmd.param_size = sizeof(cmd.info);
+	cmd.info.sample_rate = 48000;
+	cmd.info.bits_per_sample = 16;
+	cmd.info.num_channels = 2;
+	cmd.info.channel_type[0] = 1;
+	cmd.info.channel_type[1] = 2;
+
+	return q6voice_common_send(cvp, &cmd.hdr);
+}
+EXPORT_SYMBOL_GPL(q6cvp_send_mfc_config);
+
 int q6cvp_enable(struct q6voice_session *cvp, bool state)
 {
 	struct apr_pkt cmd;

@@ -282,20 +282,19 @@ static void mhi_sat_dump_chan_pkts(const char *tag, void __iomem *rbase_va,
 		d0 = readl(rbase_va + tre_off + 8);
 		d1 = readl(rbase_va + tre_off + 12);
 		if (buf_va && ptr >= mhi_sat_buf_iova &&
-		    ptr + 32 <= mhi_sat_buf_iova + mhi_sat_buf_len) {
+		    ptr + 56 <= mhi_sat_buf_iova + mhi_sat_buf_len) {
 			u32 boff = (u32)(ptr - mhi_sat_buf_iova);
-			u32 p0 = readl(buf_va + boff + 0);
-			u32 p1 = readl(buf_va + boff + 4);
-			u32 p2 = readl(buf_va + boff + 8);
-			u32 p3 = readl(buf_va + boff + 12);
-			u32 p4 = readl(buf_va + boff + 16);
-			u32 p5 = readl(buf_va + boff + 20);
-			u32 p6 = readl(buf_va + boff + 24);
-			u32 p7 = readl(buf_va + boff + 28);
+			u32 p[14];
+			int j;
 
-			pr_info("mhi_sat_pkt %s[%u] len=%u fl=%08x: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-				tag, idx, d0 & 0xFFFF, d1,
-				p0, p1, p2, p3, p4, p5, p6, p7);
+			for (j = 0; j < 14; j++)
+				p[j] = readl(buf_va + boff + j * 4);
+
+			pr_info("mhi_sat_pkt %s[%u] len=%u: %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x %08x %08x\n",
+				tag, idx, d0 & 0xFFFF,
+				p[0], p[1], p[2], p[3],
+				p[4], p[5], p[6], p[7],
+				p[8], p[9], p[10], p[11], p[12], p[13]);
 		} else {
 			pr_info("mhi_sat_pkt %s[%u] ptr=0x%llx d0=%08x d1=%08x\n",
 				tag, idx, ptr, d0, d1);

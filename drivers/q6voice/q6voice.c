@@ -66,8 +66,12 @@ static struct q6voice_session *session_create_v3(enum q6voice_path_type type,
 	r3 = q6cvp_send_media_format(cvp, rx_port, false);
 	r4 = q6cvp_send_media_format(cvp, tx_port, true);
 	r5 = q6cvp_topology_commit(cvp);
-	pr_info("q6voice: cvp_v3 handle=0x%x ch_rx=%d ch_tx=%d fmt_rx=%d fmt_tx=%d commit=%d\n",
-		cvp->handle, r1, r2, r3, r4, r5);
+	{
+		int r6 = q6cvp_send_mfc_config(cvp);
+
+		pr_info("q6voice: cvp_v3 handle=0x%x ch_rx=%d ch_tx=%d fmt_rx=%d fmt_tx=%d commit=%d mfc=%d\n",
+			cvp->handle, r1, r2, r3, r4, r5, r6);
+	}
 
 	return cvp;
 }
