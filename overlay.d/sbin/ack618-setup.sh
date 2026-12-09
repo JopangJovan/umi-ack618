@@ -1,5 +1,9 @@
 #!/system/bin/sh
 LOG=/data/local/tmp/ack618_setup.log
+if ! mkdir /dev/.ack618_setup_done 2>/dev/null; then
+  echo "=== ack618-setup skipped (already ran) ===" >> "$LOG"
+  exit 0
+fi
 echo "=== ack618-setup on $(uname -r) ===" > "$LOG"
 /debug_ramdisk/resetprop ro.hardware.egl angle 2>>"$LOG"
 /debug_ramdisk/resetprop ro.hwui.use_vulkan true 2>>"$LOG"
@@ -38,13 +42,13 @@ mkdir -p /data/vendor/firmware/update/qca /data/vendor/firmware/update/ath11k/QC
 [ -d /vendor/firmware_mnt/image/sdx55m ] && ln -sfn /vendor/firmware_mnt/image/sdx55m /data/vendor/firmware/update/qcom/sdx55m
 # Auto-populate Adreno a650 GPU + ath11k Wi-Fi firmware from /vendor/firmware on fresh /data or DSU
 for f in /vendor/firmware/a650_zap.*; do
-  [ -f "$f" ] && [ ! -f "/data/vendor/firmware/update/$(basename "$f")" ] && cp -f "$f" "/data/vendor/firmware/update/$(basename "$f")" && chmod 0644 "/data/vendor/firmware/update/$(basename "$f")"
+  [ -f "$f" ] && cp -f "$f" "/data/vendor/firmware/update/$(basename "$f")" && chmod 0644 "/data/vendor/firmware/update/$(basename "$f")"
 done
 for f in /vendor/firmware/qcom/a650_*; do
-  [ -f "$f" ] && [ ! -f "/data/vendor/firmware/update/qcom/$(basename "$f")" ] && cp -f "$f" "/data/vendor/firmware/update/qcom/$(basename "$f")" && chmod 0644 "/data/vendor/firmware/update/qcom/$(basename "$f")"
+  [ -f "$f" ] && cp -f "$f" "/data/vendor/firmware/update/qcom/$(basename "$f")" && chmod 0644 "/data/vendor/firmware/update/qcom/$(basename "$f")"
 done
 for f in /vendor/firmware/ath11k/QCA6390/hw2.0/*; do
-  [ -f "$f" ] && [ ! -f "/data/vendor/firmware/update/ath11k/QCA6390/hw2.0/$(basename "$f")" ] && cp -f "$f" "/data/vendor/firmware/update/ath11k/QCA6390/hw2.0/$(basename "$f")" && chmod 0644 "/data/vendor/firmware/update/ath11k/QCA6390/hw2.0/$(basename "$f")"
+  [ -f "$f" ] && cp -f "$f" "/data/vendor/firmware/update/ath11k/QCA6390/hw2.0/$(basename "$f")" && chmod 0644 "/data/vendor/firmware/update/ath11k/QCA6390/hw2.0/$(basename "$f")"
 done
 # Use Mi 10 stock QCA6390 RF calibration BDF (bdwlan.elf -> board.bin) instead of generic board-2.bin
 if [ -f /vendor/firmware_mnt/image/qca6390/bdwlan.elf ]; then
@@ -285,6 +289,12 @@ chmod 0666 /sys/class/backlight/panel0-backlight/brightness \
 
 MODDIR=/data/adb/modules/umi_ack618_gfx
 mkdir -p /data/vendor/display/hwc3
+if [ -f /vendor/bin/ack618-setup.sh ] && [ "$0" != "/vendor/bin/ack618-setup.sh" ]; then
+  printf '#!/system/bin/sh\nexit 0\n' > /data/vendor/display/hwc3/noop-setup.sh
+  chmod 0755 /data/vendor/display/hwc3/noop-setup.sh
+  chcon --reference=/vendor/bin/ack618-setup.sh /data/vendor/display/hwc3/noop-setup.sh 2>/dev/null || true
+  mount --bind /data/vendor/display/hwc3/noop-setup.sh /vendor/bin/ack618-setup.sh 2>>"$LOG"
+fi
 if [ -f "$MODDIR/files/android.hardware.composer.hwc3-service.drm" ]; then
   cp "$MODDIR/files/android.hardware.composer.hwc3-service.drm" /data/vendor/display/hwc3/hwc3-drm
   chmod 0755 /data/vendor/display /data/vendor/display/hwc3 /data/vendor/display/hwc3/hwc3-drm
@@ -315,32 +325,44 @@ if [ -f /data/vendor/display/hwc3/mixer_paths_overlay_static.xml ]; then
   sed -i 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g; s/TERT_MI2S_RX_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/RX_CDC_DMA_RX_0_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/WSA_CDC_DMA_RX_0_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/VoiceMMode1_Tx Mixer TX_CODEC_DMA_TX_3_MMode1/VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_3/g; s/VoiceMMode1_Tx Mixer TX_CODEC_DMA_TX_4_MMode1/VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_4/g; s/name="ADC1 Volume" value="6"/name="ADC1 Volume" value="18"/g; s/name="ADC4 Volume" value="6"/name="ADC4 Volume" value="18"/g; s|<ctl name="RX_EAR Mode" value="ON" />|<ctl name="RCV Digital PCM Volume" value="0" />\n        <ctl name="LCV Digital PCM Volume" value="700" />\n        <ctl name="RCV Analog PCM Volume" value="0" />\n        <ctl name="LCV Analog PCM Volume" value="4" />\n        <ctl name="RCV DSP RX1 Source" value="Zero" />\n        <ctl name="RCV DSP RX2 Source" value="Zero" />|g' /data/vendor/display/hwc3/mixer_paths_overlay_static.xml 2>>"$LOG"
   mount --bind /data/vendor/display/hwc3/mixer_paths_overlay_static.xml /vendor/etc/mixer_paths_overlay_static.xml 2>>"$LOG"
 fi
-if [ -f /vendor/etc/mixer_paths.xml ]; then
-  sed 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g; s/TERT_MI2S_RX_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/RX_CDC_DMA_RX_0_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/WSA_CDC_DMA_RX_0_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/VoiceMMode1_Tx Mixer TX_CODEC_DMA_TX_3_MMode1/VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_3/g; s/VoiceMMode1_Tx Mixer TX_CODEC_DMA_TX_4_MMode1/VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_4/g; s/RX_CDC_DMA_RX_0 Audio Mixer MultiMedia1/TERT_MI2S_RX Audio Mixer MultiMedia1/g; s/RX_CDC_DMA_RX_0 Audio Mixer MultiMedia5/TERT_MI2S_RX Audio Mixer MultiMedia5/g; s|<mixer>|<mixer>\n    <ctl name="LCV Digital PCM Volume" value="817" />\n    <ctl name="RCV Digital PCM Volume" value="817" />\n    <ctl name="LCV Analog PCM Volume" value="12" />\n    <ctl name="RCV Analog PCM Volume" value="12" />\n    <ctl name="LCV DSP RX1 Source" value="ASPRX1" />\n    <ctl name="LCV DSP RX2 Source" value="ASPRX2" />\n    <ctl name="RCV DSP RX1 Source" value="ASPRX1" />\n    <ctl name="RCV DSP RX2 Source" value="ASPRX2" />|; s/name="ADC1 Volume" value="6"/name="ADC1 Volume" value="18"/g; s/name="ADC4 Volume" value="6"/name="ADC4 Volume" value="18"/g; s/name="TX_DEC0 Volume" value="84"/name="TX_DEC0 Volume" value="102"/g; s/name="TX_DEC1 Volume" value="84"/name="TX_DEC1 Volume" value="102"/g' /vendor/etc/mixer_paths.xml > /data/vendor/display/hwc3/mixer_paths.xml 2>>"$LOG"
-  chmod 0644 /data/vendor/display/hwc3/mixer_paths.xml
-  chcon u:object_r:vendor_configs_file:s0 /data/vendor/display/hwc3/mixer_paths.xml 2>/dev/null || chcon u:object_r:vendor_file:s0 /data/vendor/display/hwc3/mixer_paths.xml 2>/dev/null || true
-  mount --bind /data/vendor/display/hwc3/mixer_paths.xml /vendor/etc/mixer_paths.xml 2>>"$LOG"
+if [ -s /vendor/etc/mixer_paths.xml ] && ! grep -q " /vendor/etc/mixer_paths.xml " /proc/mounts 2>/dev/null; then
+  sed 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g; s/TERT_MI2S_RX_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/RX_CDC_DMA_RX_0_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/WSA_CDC_DMA_RX_0_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/VoiceMMode1_Tx Mixer TX_CODEC_DMA_TX_3_MMode1/VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_3/g; s/VoiceMMode1_Tx Mixer TX_CODEC_DMA_TX_4_MMode1/VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_4/g; s/RX_CDC_DMA_RX_0 Audio Mixer MultiMedia1/TERT_MI2S_RX Audio Mixer MultiMedia1/g; s/RX_CDC_DMA_RX_0 Audio Mixer MultiMedia5/TERT_MI2S_RX Audio Mixer MultiMedia5/g; s|<mixer>|<mixer>\n    <ctl name="LCV Digital PCM Volume" value="817" />\n    <ctl name="RCV Digital PCM Volume" value="817" />\n    <ctl name="LCV Analog PCM Volume" value="12" />\n    <ctl name="RCV Analog PCM Volume" value="12" />\n    <ctl name="LCV DSP RX1 Source" value="ASPRX1" />\n    <ctl name="LCV DSP RX2 Source" value="ASPRX2" />\n    <ctl name="RCV DSP RX1 Source" value="ASPRX1" />\n    <ctl name="RCV DSP RX2 Source" value="ASPRX2" />|; s/name="ADC1 Volume" value="6"/name="ADC1 Volume" value="18"/g; s/name="ADC4 Volume" value="6"/name="ADC4 Volume" value="18"/g; s/name="TX_DEC0 Volume" value="84"/name="TX_DEC0 Volume" value="102"/g; s/name="TX_DEC1 Volume" value="84"/name="TX_DEC1 Volume" value="102"/g' /vendor/etc/mixer_paths.xml > /data/vendor/display/hwc3/mixer_paths.xml.tmp 2>>"$LOG"
+  if [ -s /data/vendor/display/hwc3/mixer_paths.xml.tmp ]; then
+    mv -f /data/vendor/display/hwc3/mixer_paths.xml.tmp /data/vendor/display/hwc3/mixer_paths.xml
+    chmod 0644 /data/vendor/display/hwc3/mixer_paths.xml
+    chcon u:object_r:vendor_configs_file:s0 /data/vendor/display/hwc3/mixer_paths.xml 2>/dev/null || chcon u:object_r:vendor_file:s0 /data/vendor/display/hwc3/mixer_paths.xml 2>/dev/null || true
+    mount --bind /data/vendor/display/hwc3/mixer_paths.xml /vendor/etc/mixer_paths.xml 2>>"$LOG"
+  fi
 fi
-if [ -f /vendor/etc/audio_platform_info_intcodec.xml ]; then
-  sed 's/name="USECASE_VOICEMMODE1_CALL" type="in" id="2"/name="USECASE_VOICEMMODE1_CALL" type="in" id="8"/g; s/name="USECASE_VOICEMMODE1_CALL" type="out" id="2"/name="USECASE_VOICEMMODE1_CALL" type="out" id="8"/g; s/name="SND_DEVICE_OUT_HANDSET" backend="handset" interface="RX_CDC_DMA_RX_0"/name="SND_DEVICE_OUT_HANDSET" backend="handset" interface="TERT_MI2S_RX"/g; s/name="SND_DEVICE_OUT_VOICE_HANDSET" backend="handset" interface="RX_CDC_DMA_RX_0"/name="SND_DEVICE_OUT_VOICE_HANDSET" backend="handset" interface="TERT_MI2S_RX"/g' /vendor/etc/audio_platform_info_intcodec.xml > /data/vendor/display/hwc3/audio_platform_info_intcodec.xml 2>>"$LOG"
-  chmod 0644 /data/vendor/display/hwc3/audio_platform_info_intcodec.xml
-  chcon --reference=/vendor/etc/audio_platform_info_intcodec.xml /data/vendor/display/hwc3/audio_platform_info_intcodec.xml 2>/dev/null || true
-  mount --bind /data/vendor/display/hwc3/audio_platform_info_intcodec.xml /vendor/etc/audio_platform_info_intcodec.xml 2>>"$LOG"
+if [ -s /vendor/etc/audio_platform_info_intcodec.xml ] && ! grep -q " /vendor/etc/audio_platform_info_intcodec.xml " /proc/mounts 2>/dev/null; then
+  sed 's/name="USECASE_VOICEMMODE1_CALL" type="in" id="2"/name="USECASE_VOICEMMODE1_CALL" type="in" id="8"/g; s/name="USECASE_VOICEMMODE1_CALL" type="out" id="2"/name="USECASE_VOICEMMODE1_CALL" type="out" id="8"/g; s/name="SND_DEVICE_OUT_HANDSET" backend="handset" interface="RX_CDC_DMA_RX_0"/name="SND_DEVICE_OUT_HANDSET" backend="handset" interface="TERT_MI2S_RX"/g; s/name="SND_DEVICE_OUT_VOICE_HANDSET" backend="handset" interface="RX_CDC_DMA_RX_0"/name="SND_DEVICE_OUT_VOICE_HANDSET" backend="handset" interface="TERT_MI2S_RX"/g' /vendor/etc/audio_platform_info_intcodec.xml > /data/vendor/display/hwc3/audio_platform_info_intcodec.xml.tmp 2>>"$LOG"
+  if [ -s /data/vendor/display/hwc3/audio_platform_info_intcodec.xml.tmp ]; then
+    mv -f /data/vendor/display/hwc3/audio_platform_info_intcodec.xml.tmp /data/vendor/display/hwc3/audio_platform_info_intcodec.xml
+    chmod 0644 /data/vendor/display/hwc3/audio_platform_info_intcodec.xml
+    chcon --reference=/vendor/etc/audio_platform_info_intcodec.xml /data/vendor/display/hwc3/audio_platform_info_intcodec.xml 2>/dev/null || true
+    mount --bind /data/vendor/display/hwc3/audio_platform_info_intcodec.xml /vendor/etc/audio_platform_info_intcodec.xml 2>>"$LOG"
+  fi
 fi
 
-if [ -f /vendor/etc/wifi/wpa_supplicant_overlay.conf ]; then
-  sed '/^p2p_disabled=/d' /vendor/etc/wifi/wpa_supplicant_overlay.conf > /data/vendor/display/hwc3/wpa_supplicant_overlay.conf
-  printf '\np2p_device_random_mac_addr=0\np2p_interface_random_mac_addr=0\np2p_no_group_iface=0\n' >> /data/vendor/display/hwc3/wpa_supplicant_overlay.conf
-  chmod 0644 /data/vendor/display/hwc3/wpa_supplicant_overlay.conf
-  chcon --reference=/vendor/etc/wifi/wpa_supplicant_overlay.conf /data/vendor/display/hwc3/wpa_supplicant_overlay.conf 2>/dev/null || true
-  mount --bind /data/vendor/display/hwc3/wpa_supplicant_overlay.conf /vendor/etc/wifi/wpa_supplicant_overlay.conf 2>>"$LOG"
+if [ -s /vendor/etc/wifi/wpa_supplicant_overlay.conf ] && ! grep -q " /vendor/etc/wifi/wpa_supplicant_overlay.conf " /proc/mounts 2>/dev/null; then
+  sed '/^p2p_disabled=/d' /vendor/etc/wifi/wpa_supplicant_overlay.conf > /data/vendor/display/hwc3/wpa_supplicant_overlay.conf.tmp
+  printf '\np2p_device_random_mac_addr=0\np2p_interface_random_mac_addr=0\np2p_no_group_iface=0\n' >> /data/vendor/display/hwc3/wpa_supplicant_overlay.conf.tmp
+  if [ -s /data/vendor/display/hwc3/wpa_supplicant_overlay.conf.tmp ]; then
+    mv -f /data/vendor/display/hwc3/wpa_supplicant_overlay.conf.tmp /data/vendor/display/hwc3/wpa_supplicant_overlay.conf
+    chmod 0644 /data/vendor/display/hwc3/wpa_supplicant_overlay.conf
+    chcon --reference=/vendor/etc/wifi/wpa_supplicant_overlay.conf /data/vendor/display/hwc3/wpa_supplicant_overlay.conf 2>/dev/null || true
+    mount --bind /data/vendor/display/hwc3/wpa_supplicant_overlay.conf /vendor/etc/wifi/wpa_supplicant_overlay.conf 2>>"$LOG"
+  fi
 fi
-if [ -f /vendor/etc/wifi/p2p_supplicant_overlay.conf ]; then
-  sed 's/^p2p_no_group_iface=1/p2p_no_group_iface=0/' /vendor/etc/wifi/p2p_supplicant_overlay.conf > /data/vendor/display/hwc3/p2p_supplicant_overlay.conf
-  printf '\np2p_device_random_mac_addr=0\np2p_interface_random_mac_addr=0\n' >> /data/vendor/display/hwc3/p2p_supplicant_overlay.conf
-  chmod 0644 /data/vendor/display/hwc3/p2p_supplicant_overlay.conf
-  chcon --reference=/vendor/etc/wifi/p2p_supplicant_overlay.conf /data/vendor/display/hwc3/p2p_supplicant_overlay.conf 2>/dev/null || true
-  mount --bind /data/vendor/display/hwc3/p2p_supplicant_overlay.conf /vendor/etc/wifi/p2p_supplicant_overlay.conf 2>>"$LOG"
+if [ -s /vendor/etc/wifi/p2p_supplicant_overlay.conf ] && ! grep -q " /vendor/etc/wifi/p2p_supplicant_overlay.conf " /proc/mounts 2>/dev/null; then
+  sed 's/^p2p_no_group_iface=1/p2p_no_group_iface=0/' /vendor/etc/wifi/p2p_supplicant_overlay.conf > /data/vendor/display/hwc3/p2p_supplicant_overlay.conf.tmp
+  printf '\np2p_device_random_mac_addr=0\np2p_interface_random_mac_addr=0\n' >> /data/vendor/display/hwc3/p2p_supplicant_overlay.conf.tmp
+  if [ -s /data/vendor/display/hwc3/p2p_supplicant_overlay.conf.tmp ]; then
+    mv -f /data/vendor/display/hwc3/p2p_supplicant_overlay.conf.tmp /data/vendor/display/hwc3/p2p_supplicant_overlay.conf
+    chmod 0644 /data/vendor/display/hwc3/p2p_supplicant_overlay.conf
+    chcon --reference=/vendor/etc/wifi/p2p_supplicant_overlay.conf /data/vendor/display/hwc3/p2p_supplicant_overlay.conf 2>/dev/null || true
+    mount --bind /data/vendor/display/hwc3/p2p_supplicant_overlay.conf /vendor/etc/wifi/p2p_supplicant_overlay.conf 2>>"$LOG"
+  fi
 fi
 if [ -f /data/vendor/wifi/wpa/p2p_supplicant.conf ]; then
   sed -i 's/^p2p_no_group_iface=1/p2p_no_group_iface=0/; s/^p2p_device_random_mac_addr=1/p2p_device_random_mac_addr=0/; s/^p2p_interface_random_mac_addr=1/p2p_interface_random_mac_addr=0/; /^p2p_device_persistent_mac_addr=/d' /data/vendor/wifi/wpa/p2p_supplicant.conf 2>/dev/null || true
