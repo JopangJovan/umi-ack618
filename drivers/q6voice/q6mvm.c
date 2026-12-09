@@ -47,16 +47,25 @@ void q6mvm_dump_mailbox(void)
 {
 	const u32 *p;
 	size_t i, nz = 0;
+	u32 off[6] = {}, val[6] = {};
 
-	if (!q6mvm_mb_pages)
+	if (!q6mvm_mb_pages || !q6mvm_iommu_dev)
 		return;
+	dma_sync_single_for_cpu(q6mvm_iommu_dev, q6mvm_mb_adsp,
+				VOICE_MHI_MAILBOX_SIZE, DMA_FROM_DEVICE);
 	p = page_address(q6mvm_mb_pages);
 	for (i = 0; i < VOICE_MHI_MAILBOX_SIZE / sizeof(u32); i++) {
-		if (p[i])
+		if (p[i]) {
+			if (nz < 6) {
+				off[nz] = i * 4;
+				val[nz] = p[i];
+			}
 			nz++;
+		}
 	}
-	pr_info("voice_mhi: mailbox nz_words=%zu first8=%08x %08x %08x %08x %08x %08x %08x %08x\n",
-		nz, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
+	pr_info("voice_mhi: mailbox nz_words=%zu [0x%x]=%08x [0x%x]=%08x [0x%x]=%08x [0x%x]=%08x [0x%x]=%08x [0x%x]=%08x\n",
+		nz, off[0], val[0], off[1], val[1], off[2], val[2],
+		off[3], val[3], off[4], val[4], off[5], val[5]);
 }
 EXPORT_SYMBOL_GPL(q6mvm_dump_mailbox);
 

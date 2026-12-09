@@ -116,6 +116,15 @@ static int q6voice_path_start(struct q6voice_path *p)
 		goto attach_err;
 	}
 
+	{
+		int r_vol = q6cvp_set_rx_volume_step(cvp, 5);
+		int r_mrx = q6cvp_set_mute(cvp, false, false);
+		int r_mtx = q6cvp_set_mute(cvp, true, false);
+
+		dev_info(dev, "mvm=0x%x cvp=0x%x vol=%d unmute_rx=%d unmute_tx=%d\n",
+			 mvm->handle, cvp->handle, r_vol, r_mrx, r_mtx);
+	}
+
 	ret = q6mvm_start(mvm, true);
 	if (ret) {
 		dev_err(dev, "failed to start voice: %d\n", ret);

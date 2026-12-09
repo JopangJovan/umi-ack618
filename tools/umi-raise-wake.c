@@ -334,7 +334,8 @@ static void *prox_feeder_thread(void *arg)
 						if (ev[i].type == SENSOR_TYPE_XIAOMI_NONUI) {
 							nonui_near = (v0 >= 1.0f);
 						} else if (ev[i].type == SENSOR_TYPE_XIAOMI_SCREEN_DOWN) {
-							scrdn_near = (v0 >= 1.0f);
+							/* Xiaomi screen_down reports data[0]=1 always, data[1]=2 face-down / 1 face-up */
+							scrdn_near = (ev[i].data[1] >= 1.5f);
 						} else if (ev[i].type == SENSOR_TYPE_XIAOMI_SAR_ALGO) {
 							sar_near = (v0 >= 1.0f);
 						} else if (ev[i].type == SENSOR_TYPE_XIAOMI_BACK_LUX) {

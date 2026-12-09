@@ -27,6 +27,10 @@
 
 #define VSS_IVOCPROC_CMD_ENABLE				0x000100C6
 #define VSS_IVOCPROC_CMD_DISABLE			0x000110E1
+#define VSS_IVOLUME_CMD_SET_STEP			0x000112C2
+#define VSS_IVOLUME_CMD_MUTE_V2				0x0001138B
+#define VSS_IVOLUME_DIRECTION_TX			0
+#define VSS_IVOLUME_DIRECTION_RX			1
 
 #define VSS_IVOCPROC_CMD_CREATE_FULL_CONTROL_SESSION_V2	0x000112BF
 #define VSS_IVOCPROC_CMD_CREATE_FULL_CONTROL_SESSION_V3	0x00013169
@@ -243,7 +247,7 @@ int q6cvp_send_channel_info(struct q6voice_session *cvp, bool is_tx)
 	if (is_tx)
 		cmd.param_data.channel_info.channel_mapping[1] = 0;
 	else
-		cmd.param_data.channel_info.channel_mapping[1] = 1;
+		cmd.param_data.channel_info.channel_mapping[1] = 2;
 
 	cmd.param_data.channel_info.channel_mapping[2] = 0;
 	cmd.param_data.channel_info.channel_mapping[3] = 0;
@@ -289,7 +293,7 @@ int q6cvp_send_media_format(struct q6voice_session *cvp, int port_id, bool is_tx
 	if (is_tx)
 		cmd.param_data.media_format_info.channel_mapping[1] = 0;
 	else
-		cmd.param_data.media_format_info.channel_mapping[1] = 1;
+		cmd.param_data.media_format_info.channel_mapping[1] = 2;
 
 	cmd.param_data.media_format_info.channel_mapping[2] = 0;
 	cmd.param_data.media_format_info.channel_mapping[3] = 0;
@@ -323,6 +327,48 @@ int q6cvp_enable(struct q6voice_session *cvp, bool state)
 	return q6voice_common_send(cvp, &cmd.hdr);
 }
 EXPORT_SYMBOL_GPL(q6cvp_enable);
+
+struct vss_ivolume_cmd_set_step_cmd {
+	struct apr_hdr hdr;
+	u16 direction;
+	u32 value;
+	u16 ramp_duration_ms;
+} __packed;
+
+int q6cvp_set_rx_volume_step(struct q6voice_session *cvp, u32 step)
+{
+	struct vss_ivolume_cmd_set_step_cmd cmd = {};
+
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.opcode = VSS_IVOLUME_CMD_SET_STEP;
+	cmd.direction = VSS_IVOLUME_DIRECTION_RX;
+	cmd.value = step;
+	cmd.ramp_duration_ms = 20;
+
+	return q6voice_common_send(cvp, &cmd.hdr);
+}
+EXPORT_SYMBOL_GPL(q6cvp_set_rx_volume_step);
+
+struct vss_ivolume_cmd_mute_v2_cmd {
+	struct apr_hdr hdr;
+	u16 direction;
+	u16 mute_flag;
+	u16 ramp_duration_ms;
+} __packed;
+
+int q6cvp_set_mute(struct q6voice_session *cvp, bool is_tx, bool mute)
+{
+	struct vss_ivolume_cmd_mute_v2_cmd cmd = {};
+
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.opcode = VSS_IVOLUME_CMD_MUTE_V2;
+	cmd.direction = is_tx ? VSS_IVOLUME_DIRECTION_TX : VSS_IVOLUME_DIRECTION_RX;
+	cmd.mute_flag = mute ? 1 : 0;
+	cmd.ramp_duration_ms = 20;
+
+	return q6voice_common_send(cvp, &cmd.hdr);
+}
+EXPORT_SYMBOL_GPL(q6cvp_set_mute);
 
 static int q6cvp_probe(struct apr_device *adev)
 {
