@@ -268,8 +268,12 @@ static int umi_panel_send_seq(struct umi_panel *ctx, const char *what,
 			return ret;
 		}
 
-		if (wait)
-			msleep(wait);
+		if (wait) {
+			if (wait < 20)
+				usleep_range(wait * 1000, wait * 1000 + 500);
+			else
+				msleep(wait);
+		}
 
 		i += UMI_DSI_HDR_LEN + plen;
 		npkt++;
@@ -1102,6 +1106,12 @@ static DEVICE_ATTR(dsi, 0200, NULL, umi_panel_dsi_store);
 static int umi_panel_apply_fod_hbm(struct umi_panel *ctx, bool enable)
 {
 	int ret;
+
+	if (enable == ctx->fod_hbm_enabled) {
+		if (ctx->connector && ctx->connector->kdev && ctx->fod_conn_attr_created)
+			sysfs_notify(&ctx->connector->kdev->kobj, NULL, "fod_ui_ready");
+		return 0;
+	}
 
 	if (enable) {
 		if (!ctx->cfg.hbm_fod_on_seq || ctx->cfg.hbm_fod_on_seq_len <= 0)

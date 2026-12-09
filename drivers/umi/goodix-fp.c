@@ -20,8 +20,11 @@
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/platform_device.h>
+#include <linux/pm_qos.h>
+#include <linux/pm_wakeup.h>
 #include <linux/skbuff.h>
 #include <linux/uaccess.h>
+#include <linux/workqueue.h>
 #include <net/sock.h>
 
 #define NETLINK_GOODIX          25
@@ -51,9 +54,13 @@ struct goodix_fp_dev {
 	struct gpio_desc *irq_gpio;
 	int irq;
 	bool irq_enabled;
+	bool irq_wake_enabled;
 	struct sock *nl_sk;
 	u32 nl_pid;
 	struct mutex lock;
+	struct pm_qos_request latency_qos;
+	struct work_struct qos_boost_work;
+	struct delayed_work qos_release_work;
 };
 
 static struct goodix_fp_dev *g_fp;
@@ -96,11 +103,38 @@ static void goodix_nl_recv(struct sk_buff *skb)
 	}
 }
 
+static void goodix_qos_release_work(struct work_struct *work)
+{
+	struct goodix_fp_dev *fp = container_of(to_delayed_work(work),
+						struct goodix_fp_dev,
+						qos_release_work);
+
+	cpu_latency_qos_update_request(&fp->latency_qos, PM_QOS_DEFAULT_VALUE);
+}
+
+static void goodix_boost_latency(struct goodix_fp_dev *fp, unsigned int ms)
+{
+	/* Block deep CPU C-states during optical SPI readout + TZ matching */
+	cpu_latency_qos_update_request(&fp->latency_qos, 0);
+	mod_delayed_work(system_highpri_wq, &fp->qos_release_work,
+			 msecs_to_jiffies(ms));
+}
+
+static void goodix_qos_boost_work(struct work_struct *work)
+{
+	struct goodix_fp_dev *fp = container_of(work, struct goodix_fp_dev,
+						qos_boost_work);
+
+	goodix_boost_latency(fp, 500);
+}
+
 static irqreturn_t goodix_irq_handler(int irq, void *data)
 {
 	struct goodix_fp_dev *fp = data;
 
+	pm_wakeup_event(fp->dev, 1000);
 	goodix_nl_send(fp, GF_NET_EVENT_IRQ);
+	queue_work(system_highpri_wq, &fp->qos_boost_work);
 	return IRQ_HANDLED;
 }
 
@@ -110,10 +144,14 @@ static void goodix_hw_reset(struct goodix_fp_dev *fp, u32 delay_ms)
 		return;
 
 	gpiod_set_value_cansleep(fp->reset_gpio, 0);
-	usleep_range(3000, 4000);
+	usleep_range(3000, 3500);
 	gpiod_set_value_cansleep(fp->reset_gpio, 1);
-	if (delay_ms)
-		msleep(delay_ms);
+	if (delay_ms) {
+		if (delay_ms < 20)
+			usleep_range(delay_ms * 1000, delay_ms * 1000 + 500);
+		else
+			msleep(delay_ms);
+	}
 }
 
 static long goodix_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
@@ -143,16 +181,24 @@ static long goodix_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case 3: /* GF_IOC_ENABLE_IRQ */
 		if (fp->irq > 0 && !fp->irq_enabled) {
 			enable_irq(fp->irq);
+			if (!fp->irq_wake_enabled && enable_irq_wake(fp->irq) == 0)
+				fp->irq_wake_enabled = true;
 			fp->irq_enabled = true;
 		}
 		break;
 	case 4: /* GF_IOC_DISABLE_IRQ */
 		if (fp->irq > 0 && fp->irq_enabled) {
+			if (fp->irq_wake_enabled) {
+				disable_irq_wake(fp->irq);
+				fp->irq_wake_enabled = false;
+			}
 			disable_irq_nosync(fp->irq);
 			fp->irq_enabled = false;
 		}
 		break;
 	case 5: /* GF_IOC_ENABLE_SPI_CLK */
+		goodix_boost_latency(fp, 500);
+		break;
 	case 6: /* GF_IOC_DISABLE_SPI_CLK */
 	case 11: /* GF_IOC_ENTER_SLEEP_MODE */
 	case 13: /* GF_IOC_REMOVE */
@@ -161,7 +207,7 @@ static long goodix_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case 7: /* GF_IOC_ENABLE_POWER */
 		if (fp->pwr_gpio) {
 			gpiod_set_value_cansleep(fp->pwr_gpio, 1);
-			msleep(10);
+			usleep_range(10000, 11000);
 		}
 		break;
 	case 8: /* GF_IOC_DISABLE_POWER */
@@ -325,6 +371,10 @@ static int goodix_fp_probe(struct platform_device *pdev)
 
 	fp->dev = &pdev->dev;
 	mutex_init(&fp->lock);
+	INIT_WORK(&fp->qos_boost_work, goodix_qos_boost_work);
+	INIT_DELAYED_WORK(&fp->qos_release_work, goodix_qos_release_work);
+	cpu_latency_qos_add_request(&fp->latency_qos, PM_QOS_DEFAULT_VALUE);
+	device_init_wakeup(&pdev->dev, true);
 
 	fp->pwr_gpio = goodix_get_dt_gpio(&pdev->dev, "fp-gpio-pwr", "pwr", GPIOD_OUT_HIGH);
 	if (IS_ERR(fp->pwr_gpio))
@@ -388,6 +438,11 @@ static void goodix_fp_remove(struct platform_device *pdev)
 {
 	struct goodix_fp_dev *fp = platform_get_drvdata(pdev);
 
+	if (fp->irq > 0 && fp->irq_wake_enabled)
+		disable_irq_wake(fp->irq);
+	cancel_work_sync(&fp->qos_boost_work);
+	cancel_delayed_work_sync(&fp->qos_release_work);
+	cpu_latency_qos_remove_request(&fp->latency_qos);
 	misc_deregister(&fp->touch_misc);
 	misc_deregister(&fp->misc);
 	if (fp->nl_sk)
