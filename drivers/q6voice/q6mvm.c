@@ -43,6 +43,23 @@ void q6mvm_set_iommu_dev(struct device *dev)
 }
 EXPORT_SYMBOL_GPL(q6mvm_set_iommu_dev);
 
+void q6mvm_dump_mailbox(void)
+{
+	const u32 *p;
+	size_t i, nz = 0;
+
+	if (!q6mvm_mb_pages)
+		return;
+	p = page_address(q6mvm_mb_pages);
+	for (i = 0; i < VOICE_MHI_MAILBOX_SIZE / sizeof(u32); i++) {
+		if (p[i])
+			nz++;
+	}
+	pr_info("voice_mhi: mailbox nz_words=%zu first8=%08x %08x %08x %08x %08x %08x %08x %08x\n",
+		nz, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
+}
+EXPORT_SYMBOL_GPL(q6mvm_dump_mailbox);
+
 #define VSS_IMVM_CMD_CREATE_PASSIVE_CONTROL_SESSION	0x000110FF
 
 struct vss_imvm_cmd_create_control_session_cmd {

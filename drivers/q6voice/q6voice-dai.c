@@ -25,20 +25,6 @@ static enum q6voice_path_type q6voice_get_path(unsigned int dai_id)
 	return Q6VOICE_PATH_COUNT;
 }
 
-static int q6voice_dai_startup(struct snd_pcm_substream *substream,
-			       struct snd_soc_dai *dai)
-{
-	struct q6voice *v = snd_soc_dai_get_drvdata(dai);
-	enum q6voice_path_type path = q6voice_get_path(dai->driver->id);
-
-	if (path == Q6VOICE_PATH_COUNT) {
-		dev_err(dai->dev, "Invalid DAI ID %u\n", dai->driver->id);
-		return -EINVAL;
-	}
-
-	return q6voice_start(v, path, substream->stream);
-}
-
 static void q6voice_dai_shutdown(struct snd_pcm_substream *substream,
 				 struct snd_soc_dai *dai)
 {
@@ -56,6 +42,10 @@ static void q6voice_dai_shutdown(struct snd_pcm_substream *substream,
 static int q6voice_dai_prepare(struct snd_pcm_substream *substream,
 			       struct snd_soc_dai *dai)
 {
+	struct q6voice *v = snd_soc_dai_get_drvdata(dai);
+	enum q6voice_path_type path = q6voice_get_path(dai->driver->id);
+	int ret;
+
 	/*
 	 * Hostless voice PCMs never receive userspace pcm_write() frames;
 	 * set stop_threshold = boundary so SNDRV_PCM_IOCTL_START succeeds
@@ -63,11 +53,23 @@ static int q6voice_dai_prepare(struct snd_pcm_substream *substream,
 	 */
 	if (substream->runtime)
 		substream->runtime->stop_threshold = substream->runtime->boundary;
-	return 0;
+
+	if (path == Q6VOICE_PATH_COUNT) {
+		dev_err(dai->dev, "Invalid DAI ID %u\n", dai->driver->id);
+		return -EINVAL;
+	}
+
+	/*
+	 * Start Q6Voice in prepare() (after dpcm_be_dai_prepare() has already
+	 * started the AFE backend ports TERTIARY_MI2S_RX / TX_CODEC_DMA_TX_3).
+	 */
+	ret = q6voice_start(v, path, substream->stream);
+	if (ret == -EALREADY)
+		return 0;
+	return ret;
 }
 
 static const struct snd_soc_dai_ops q6voice_dai_ops = {
-	.startup = q6voice_dai_startup,
 	.prepare = q6voice_dai_prepare,
 	.shutdown = q6voice_dai_shutdown,
 };

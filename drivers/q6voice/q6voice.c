@@ -179,6 +179,7 @@ static void q6voice_path_stop(struct q6voice_path *p)
 	int ret;
 
 	dev_info(dev, "stop path %d\n", p->type);
+	q6mvm_dump_mailbox();
 
 	ret = q6mvm_start(mvm, false);
 	if (ret)
