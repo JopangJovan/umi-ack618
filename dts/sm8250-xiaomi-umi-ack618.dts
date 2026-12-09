@@ -12,6 +12,7 @@
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/sound/qcom,q6afe.h>
 #include <dt-bindings/sound/qcom,q6asm.h>
+#include <dt-bindings/sound/qcom,q6voice.h>
 #include "sm8250-xiaomi-umi-android-common.dtsi"
 #include "umi-dtbo-stubs.dtsi"
 
@@ -453,6 +454,32 @@
 			service@3 {
 				iommus = <&apps_smmu 0x1801 0x0>;
 			};
+
+			q6mvm: service@9 {
+				compatible = "qcom,q6mvm";
+				reg = <9>;
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+
+				q6voicedai: dais {
+					compatible = "qcom,q6voice-dais";
+					qcom,cvd-v2.3;
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#sound-dai-cells = <1>;
+				};
+			};
+
+			q6cvs: service@a {
+				compatible = "qcom,q6cvs";
+				reg = <10>;
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+			};
+
+			q6cvp: service@b {
+				compatible = "qcom,q6cvp";
+				reg = <11>;
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+			};
 		};
 	};
 };
@@ -595,6 +622,13 @@
 		link-name = "MultiMedia8";
 		cpu {
 			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA8>;
+		};
+	};
+
+	voicemmode1-dai-link {
+		link-name = "VoiceMMode1";
+		cpu {
+			sound-dai = <&q6voicedai VOICEMMODE1>;
 		};
 	};
 

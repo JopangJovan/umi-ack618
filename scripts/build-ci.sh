@@ -53,6 +53,25 @@ python3 "$REPO_ROOT/scripts/patch-fastrpc-compat.py" "$SRC/drivers/misc/fastrpc.
 python3 "$REPO_ROOT/scripts/patch-mhi-sdx55.py" "$SRC"
 python3 "$REPO_ROOT/scripts/patch-sm8250-cs35l41.py" "$SRC/sound/soc/qcom/sm8250.c"
 python3 "$REPO_ROOT/scripts/patch-q6asm-period.py" "$SRC/sound/soc/qcom/qdsp6/q6asm-dai.c"
+echo "=== Installing Q6Voice (MVM/CVS/CVP/DAI) for cellular voice calls ==="
+cp "$REPO_ROOT/drivers/q6voice/qcom,q6voice.h" "$SRC/include/dt-bindings/sound/"
+cp "$REPO_ROOT/drivers/q6voice/"q6*.c "$REPO_ROOT/drivers/q6voice/"q6*.h "$SRC/sound/soc/qcom/qdsp6/"
+grep -q "SND_SOC_QDSP6_Q6VOICE" "$SRC/sound/soc/qcom/Kconfig" || cat >> "$SRC/sound/soc/qcom/Kconfig" << 'KCEOF'
+
+config SND_SOC_QDSP6_Q6VOICE_DAI
+	tristate
+
+config SND_SOC_QDSP6_Q6VOICE
+	tristate "QDSP6 Q6Voice audio driver"
+	depends on SND_SOC_QDSP6
+	select SND_SOC_QDSP6_Q6VOICE_DAI
+	help
+	  Support for Qualcomm Q6Voice (MVM/CVS/CVP/DAI) cellular call audio.
+KCEOF
+grep -q "q6voice-dai.o" "$SRC/sound/soc/qcom/qdsp6/Makefile" || cat >> "$SRC/sound/soc/qcom/qdsp6/Makefile" << 'MKEOF'
+obj-$(CONFIG_SND_SOC_QDSP6_Q6VOICE) += q6cvp.o q6cvs.o q6mvm.o q6voice-common.o q6voice.o
+obj-$(CONFIG_SND_SOC_QDSP6_Q6VOICE_DAI) += q6voice-dai.o
+MKEOF
 rm -rf "$SRC/drivers/input/touchscreen/fts521"
 cp -r "$REPO_ROOT/drivers/umi/fts521" "$SRC/drivers/input/touchscreen/fts521"
 grep -q "panel-xiaomi-umi.o" "$SRC/drivers/gpu/drm/panel/Makefile" || \
@@ -126,7 +145,7 @@ make -C "$SRC" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
 
 echo "=== Verifying key configs are built-in (=y) ==="
 grep -E "^CONFIG_(DEVTMPFS|USB_DWC3_GADGET|USB_CONFIGFS_F_FS|SCSI_UFS_QCOM|CHR_DEV_SG|QCOM_INLINE_CRYPTO_ENGINE|QCOM_TZMEM|DRM_SIMPLEDRM|QCOM_WDT|RFKILL|QRTR|QRTR_SMD|QRTR_MHI|QCOM_IPCC|PCI_PWRCTRL_PWRSEQ|ATH11K_PCI|BT_HCIUART)=" "$OUT/.config" | sort
-for sym in CONFIG_RFKILL CONFIG_QRTR CONFIG_QRTR_SMD CONFIG_QRTR_MHI CONFIG_QCOM_IPCC CONFIG_PCI_PWRCTRL_PWRSEQ CONFIG_ATH11K_PCI CONFIG_BT_HCIUART CONFIG_RPMSG_QCOM_GLINK_SMEM CONFIG_PINCTRL_LPASS_LPI CONFIG_PINCTRL_SM8250_LPASS_LPI; do
+for sym in CONFIG_RFKILL CONFIG_QRTR CONFIG_QRTR_SMD CONFIG_QRTR_MHI CONFIG_QCOM_IPCC CONFIG_PCI_PWRCTRL_PWRSEQ CONFIG_ATH11K_PCI CONFIG_BT_HCIUART CONFIG_RPMSG_QCOM_GLINK_SMEM CONFIG_PINCTRL_LPASS_LPI CONFIG_PINCTRL_SM8250_LPASS_LPI CONFIG_SND_SOC_QDSP6_Q6VOICE CONFIG_SND_SOC_QDSP6_Q6VOICE_DAI; do
   if ! grep -q "^${sym}=y$" "$OUT/.config"; then
     echo "ERROR: ${sym} is NOT =y in .config! Got: $(grep "^${sym}=" "$OUT/.config" || echo unset)"
     exit 1

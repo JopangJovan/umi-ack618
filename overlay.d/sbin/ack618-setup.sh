@@ -312,14 +312,20 @@ if [ -f /data/vendor/display/hwc3/audio_policy_configuration.xml ]; then
   mount --bind /data/vendor/display/hwc3/audio_policy_configuration.xml /vendor/etc/audio_policy_configuration.xml 2>>"$LOG"
 fi
 if [ -f /data/vendor/display/hwc3/mixer_paths_overlay_static.xml ]; then
-  sed -i 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g; s/name="ADC1 Volume" value="6"/name="ADC1 Volume" value="18"/g; s/name="ADC4 Volume" value="6"/name="ADC4 Volume" value="18"/g' /data/vendor/display/hwc3/mixer_paths_overlay_static.xml 2>>"$LOG"
+  sed -i 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g; s/TERT_MI2S_RX_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/RX_CDC_DMA_RX_0_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/WSA_CDC_DMA_RX_0_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/VoiceMMode1_Tx Mixer TX_CODEC_DMA_TX_3_MMode1/VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_3/g; s/VoiceMMode1_Tx Mixer TX_CODEC_DMA_TX_4_MMode1/VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_4/g; s/name="ADC1 Volume" value="6"/name="ADC1 Volume" value="18"/g; s/name="ADC4 Volume" value="6"/name="ADC4 Volume" value="18"/g' /data/vendor/display/hwc3/mixer_paths_overlay_static.xml 2>>"$LOG"
   mount --bind /data/vendor/display/hwc3/mixer_paths_overlay_static.xml /vendor/etc/mixer_paths_overlay_static.xml 2>>"$LOG"
 fi
 if [ -f /vendor/etc/mixer_paths.xml ]; then
-  sed 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g; s/name="ADC1 Volume" value="6"/name="ADC1 Volume" value="18"/g; s/name="ADC4 Volume" value="6"/name="ADC4 Volume" value="18"/g; s/name="TX_DEC0 Volume" value="84"/name="TX_DEC0 Volume" value="102"/g; s/name="TX_DEC1 Volume" value="84"/name="TX_DEC1 Volume" value="102"/g' /vendor/etc/mixer_paths.xml > /data/vendor/display/hwc3/mixer_paths.xml 2>>"$LOG"
+  sed 's/TX_CDC_DMA_TX_/TX_CODEC_DMA_TX_/g; s/TERT_MI2S_RX_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/RX_CDC_DMA_RX_0_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/WSA_CDC_DMA_RX_0_Voice Mixer VoiceMMode1/TERT_MI2S_RX Voice Mixer VoiceMMode1/g; s/VoiceMMode1_Tx Mixer TX_CODEC_DMA_TX_3_MMode1/VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_3/g; s/VoiceMMode1_Tx Mixer TX_CODEC_DMA_TX_4_MMode1/VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_4/g; s/name="ADC1 Volume" value="6"/name="ADC1 Volume" value="18"/g; s/name="ADC4 Volume" value="6"/name="ADC4 Volume" value="18"/g; s/name="TX_DEC0 Volume" value="84"/name="TX_DEC0 Volume" value="102"/g; s/name="TX_DEC1 Volume" value="84"/name="TX_DEC1 Volume" value="102"/g' /vendor/etc/mixer_paths.xml > /data/vendor/display/hwc3/mixer_paths.xml 2>>"$LOG"
   chmod 0644 /data/vendor/display/hwc3/mixer_paths.xml
   chcon u:object_r:vendor_configs_file:s0 /data/vendor/display/hwc3/mixer_paths.xml 2>/dev/null || chcon u:object_r:vendor_file:s0 /data/vendor/display/hwc3/mixer_paths.xml 2>/dev/null || true
   mount --bind /data/vendor/display/hwc3/mixer_paths.xml /vendor/etc/mixer_paths.xml 2>>"$LOG"
+fi
+if [ -f /vendor/etc/audio_platform_info_intcodec.xml ]; then
+  sed 's/name="USECASE_VOICEMMODE1_CALL" type="in" id="2"/name="USECASE_VOICEMMODE1_CALL" type="in" id="8"/g; s/name="USECASE_VOICEMMODE1_CALL" type="out" id="2"/name="USECASE_VOICEMMODE1_CALL" type="out" id="8"/g' /vendor/etc/audio_platform_info_intcodec.xml > /data/vendor/display/hwc3/audio_platform_info_intcodec.xml 2>>"$LOG"
+  chmod 0644 /data/vendor/display/hwc3/audio_platform_info_intcodec.xml
+  chcon --reference=/vendor/etc/audio_platform_info_intcodec.xml /data/vendor/display/hwc3/audio_platform_info_intcodec.xml 2>/dev/null || true
+  mount --bind /data/vendor/display/hwc3/audio_platform_info_intcodec.xml /vendor/etc/audio_platform_info_intcodec.xml 2>>"$LOG"
 fi
 
 if [ -f /vendor/etc/wifi/wpa_supplicant_overlay.conf ]; then
