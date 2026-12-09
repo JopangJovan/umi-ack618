@@ -165,7 +165,7 @@ static void q6mvm_setup_mailbox(void)
 		return;
 
 	if (!q6mvm_mb_pages) {
-		dma_coerce_mask_and_coherent(adsp_dev, DMA_BIT_MASK(36));
+		dma_coerce_mask_and_coherent(adsp_dev, DMA_BIT_MASK(32));
 		q6mvm_mb_pages = alloc_pages(GFP_KERNEL | GFP_DMA32 | __GFP_ZERO,
 					     get_order(VOICE_MHI_MAILBOX_SIZE));
 		if (!q6mvm_mb_pages) {
@@ -202,7 +202,8 @@ static void q6mvm_setup_mailbox(void)
 	cmd.hdr.dest_port = 0;
 	cmd.hdr.token = 0;
 	cmd.hdr.opcode = VSS_IPKTEXG_CMD_SET_MAILBOX_MEMORY_CONFIG;
-	cmd.mailbox_mem_address_adsp = q6mvm_mb_adsp;
+	/* SM8250 ADSP apps_smmu SID 0x1801 encodes (sid & 0x0f) = 1 in bits[35:32] */
+	cmd.mailbox_mem_address_adsp = (u64)q6mvm_mb_adsp | (1ULL << 32);
 	cmd.mailbox_mem_address_pcie = q6mvm_mb_pcie;
 	cmd.mem_size = VOICE_MHI_MAILBOX_SIZE;
 
@@ -221,7 +222,7 @@ static void q6mvm_setup_mailbox(void)
 
 	dev_info(&adev->dev,
 		 "voice_mhi: mailbox config adsp=0x%llx pcie=0x%llx size=0x%x status=0x%x\n",
-		 (u64)q6mvm_mb_adsp, (u64)q6mvm_mb_pcie,
+		 (u64)cmd.mailbox_mem_address_adsp, (u64)q6mvm_mb_pcie,
 		 VOICE_MHI_MAILBOX_SIZE, q6mvm_mb_status);
 	if (q6mvm_mb_status == 0) {
 		q6mvm_mb_configured = true;
