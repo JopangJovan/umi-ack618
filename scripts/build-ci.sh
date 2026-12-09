@@ -27,6 +27,7 @@ python3 "$REPO_ROOT/scripts/patch-dsi-debug.py" "$SRC/drivers/gpu/drm/msm/dsi/ds
 python3 "$REPO_ROOT/scripts/patch-dsi-seamless.py" "$SRC/drivers/gpu/drm/msm/dsi/dsi_manager.c"
 python3 "$REPO_ROOT/scripts/patch-dpu-fastset.py" "$SRC/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c"
 python3 "$REPO_ROOT/scripts/patch-dpu-cursor.py" "$SRC/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c" "$SRC/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c"
+python3 "$REPO_ROOT/scripts/patch-msm-vma-deadlock.py" "$SRC/drivers/gpu/drm/msm/msm_gem_vma.c"
 python3 "$REPO_ROOT/scripts/patch-simpledrm-abgr.py" "$SRC"
 python3 - "$SRC/drivers/soc/qcom/ubwc_config.c" << 'PYEOF'
 import sys
