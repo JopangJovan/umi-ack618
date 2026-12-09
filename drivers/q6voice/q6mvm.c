@@ -15,6 +15,7 @@
 #include "q6voice-common.h"
 
 extern struct device *mhi_sat_get_pcie_dev(void);
+extern void mhi_sat_dump_rings(void);
 
 #define VSS_IPKTEXG_CMD_SET_MAILBOX_MEMORY_CONFIG	0x0001333B
 #define VOICE_MHI_MAILBOX_SIZE				0x20000
@@ -66,6 +67,7 @@ void q6mvm_dump_mailbox(void)
 	pr_info("voice_mhi: mailbox nz_words=%zu [0x%x]=%08x [0x%x]=%08x [0x%x]=%08x [0x%x]=%08x [0x%x]=%08x [0x%x]=%08x\n",
 		nz, off[0], val[0], off[1], val[1], off[2], val[2],
 		off[3], val[3], off[4], val[4], off[5], val[5]);
+	mhi_sat_dump_rings();
 }
 EXPORT_SYMBOL_GPL(q6mvm_dump_mailbox);
 
@@ -159,7 +161,7 @@ static void q6mvm_setup_mailbox(void)
 		return;
 
 	if (!q6mvm_mb_pages) {
-		dma_coerce_mask_and_coherent(adsp_dev, DMA_BIT_MASK(36));
+		dma_coerce_mask_and_coherent(adsp_dev, DMA_BIT_MASK(32));
 		q6mvm_mb_pages = alloc_pages(GFP_KERNEL | GFP_DMA32 | __GFP_ZERO,
 					     get_order(VOICE_MHI_MAILBOX_SIZE));
 		if (!q6mvm_mb_pages) {
@@ -217,8 +219,10 @@ static void q6mvm_setup_mailbox(void)
 		 "voice_mhi: mailbox config adsp=0x%llx pcie=0x%llx size=0x%x status=0x%x\n",
 		 (u64)q6mvm_mb_adsp, (u64)q6mvm_mb_pcie,
 		 VOICE_MHI_MAILBOX_SIZE, q6mvm_mb_status);
-	if (q6mvm_mb_status == 0)
+	if (q6mvm_mb_status == 0) {
 		q6mvm_mb_configured = true;
+		mhi_sat_dump_rings();
+	}
 }
 
 static void q6mvm_mb_work_fn(struct work_struct *work)

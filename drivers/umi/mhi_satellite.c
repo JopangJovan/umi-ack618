@@ -9,6 +9,7 @@
 #include <linux/dma-direction.h>
 #include <linux/dma-mapping.h>
 #include <linux/errno.h>
+#include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/mhi.h>
 #include <linux/module.h>
@@ -251,6 +252,43 @@ struct mhi_sat_driver_state {
 
 static struct mhi_sat_driver_state mhi_sat_drv;
 static struct device *mhi_sat_adsp_pcie_dev;
+static phys_addr_t mhi_sat_ring_phys;
+static size_t mhi_sat_ring_len;
+
+void mhi_sat_dump_rings(void)
+{
+	void __iomem *base;
+	u32 w[14];
+	int i;
+
+	if (!mhi_sat_ring_phys || mhi_sat_ring_len < 0x1000)
+		return;
+
+	base = ioremap_wc(mhi_sat_ring_phys, 0x1000);
+	if (!base)
+		return;
+
+	for (i = 0; i < 14; i++)
+		w[i] = readl(base + 0x10 + i * 4);
+	pr_info("mhi_sat_dump ECA4@+0x10: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+		w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7],
+		w[8], w[9], w[10], w[11], w[12], w[13]);
+
+	for (i = 0; i < 11; i++)
+		w[i] = readl(base + 0x810 + i * 4);
+	pr_info("mhi_sat_dump CCA50@+0x810: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+		w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7],
+		w[8], w[9], w[10]);
+
+	for (i = 0; i < 11; i++)
+		w[i] = readl(base + 0xc10 + i * 4);
+	pr_info("mhi_sat_dump CCA51@+0xc10: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+		w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7],
+		w[8], w[9], w[10]);
+
+	iounmap(base);
+}
+EXPORT_SYMBOL_GPL(mhi_sat_dump_rings);
 
 struct device *mhi_sat_get_pcie_dev(void)
 {
@@ -397,6 +435,10 @@ static void mhi_sat_process_cmds(struct mhi_sat_cntrl *sat_cntrl,
 			}
 
 			map->dma_addr = iova;
+			if (!mhi_sat_ring_phys && map->len == 65536) {
+				mhi_sat_ring_phys = map->phys_addr;
+				mhi_sat_ring_len = map->len;
+			}
 
 			mutex_lock(&sat_cntrl->list_mutex);
 			list_add_tail(&map->node, &sat_cntrl->addr_map_list);
