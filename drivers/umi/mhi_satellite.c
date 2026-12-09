@@ -250,6 +250,13 @@ struct mhi_sat_driver_state {
 };
 
 static struct mhi_sat_driver_state mhi_sat_drv;
+static struct device *mhi_sat_adsp_pcie_dev;
+
+struct device *mhi_sat_get_pcie_dev(void)
+{
+	return READ_ONCE(mhi_sat_adsp_pcie_dev);
+}
+EXPORT_SYMBOL_GPL(mhi_sat_get_pcie_dev);
 
 static struct mhi_sat_subsys *find_subsys_by_name(const char *name)
 {
@@ -969,6 +976,7 @@ static int mhi_sat_dev_probe(struct mhi_device *mhi_dev,
 
 	if (sat_cntrl->num_devices == sat_cntrl->max_devices) {
 		sat_cntrl->num_er = (sat_cntrl->er_max - sat_cntrl->er_base) + 1;
+		WRITE_ONCE(mhi_sat_adsp_pcie_dev, mhi_dev->mhi_cntrl->cntrl_dev);
 		MHI_SAT_LOG("All satellite channels probed!\n");
 		schedule_work(&sat_cntrl->connect_work);
 	}

@@ -8,6 +8,7 @@
 #include <sound/soc.h>
 #include <dt-bindings/sound/qcom,q6afe.h>
 #include <dt-bindings/sound/qcom,q6voice.h>
+#include "q6mvm.h"
 #include "q6voice.h"
 
 #define DRV_NAME	"q6voice-dai"
@@ -1417,6 +1418,8 @@ static int q6voice_dai_probe(struct platform_device *pdev)
 	bool cvd_v2_3;
 
 	cvd_v2_3 = of_property_read_bool(np, "qcom,cvd-v2.3");
+
+	q6mvm_set_iommu_dev(dev);
 
 	v = q6voice_create(dev, cvd_v2_3);
 	if (IS_ERR(v))

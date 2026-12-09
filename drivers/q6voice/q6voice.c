@@ -51,17 +51,19 @@ static struct q6voice_session *session_create_v3(enum q6voice_path_type type,
 {
 	struct q6voice_session *cvp;
 
+	int r1, r2, r3, r4, r5;
+
 	cvp = q6cvp_session_create_v3(type, tx_port, rx_port, tx_topo, rx_topo);
 	if (IS_ERR(cvp))
 		return cvp;
 
-	q6cvp_send_channel_info(cvp, false);
-	q6cvp_send_channel_info(cvp, true);
-
-	q6cvp_send_media_format(cvp, rx_port, false);
-	q6cvp_send_media_format(cvp, tx_port, true);
-
-	q6cvp_topology_commit(cvp);
+	r1 = q6cvp_send_channel_info(cvp, false);
+	r2 = q6cvp_send_channel_info(cvp, true);
+	r3 = q6cvp_send_media_format(cvp, rx_port, false);
+	r4 = q6cvp_send_media_format(cvp, tx_port, true);
+	r5 = q6cvp_topology_commit(cvp);
+	pr_info("q6voice: cvp_v3 handle=0x%x ch_rx=%d ch_tx=%d fmt_rx=%d fmt_tx=%d commit=%d\n",
+		cvp->handle, r1, r2, r3, r4, r5);
 
 	return cvp;
 }

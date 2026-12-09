@@ -2,12 +2,46 @@
 // Copyright (c) 2012-2017, The Linux Foundation. All rights reserved.
 // Copyright (c) 2020, Stephan Gerhold
 
+#include <linux/completion.h>
+#include <linux/dma-mapping.h>
+#include <linux/gfp.h>
+#include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/soc/qcom/apr.h>
+#include <linux/workqueue.h>
 #include "q6mvm.h"
 #include "q6voice-common.h"
+
+extern struct device *mhi_sat_get_pcie_dev(void);
+
+#define VSS_IPKTEXG_CMD_SET_MAILBOX_MEMORY_CONFIG	0x0001333B
+#define VOICE_MHI_MAILBOX_SIZE				0x20000
+#define VOICE_MHI_MAILBOX_SRC_PORT			0x0103
+
+struct vss_ipktexg_cmd_set_mailbox_memory_config {
+	struct apr_hdr hdr;
+	u64 mailbox_mem_address_adsp;
+	u64 mailbox_mem_address_pcie;
+	u32 mem_size;
+} __packed;
+
+static struct apr_device *q6mvm_adev;
+static struct device *q6mvm_iommu_dev;
+static struct page *q6mvm_mb_pages;
+static dma_addr_t q6mvm_mb_adsp;
+static dma_addr_t q6mvm_mb_pcie;
+static bool q6mvm_mb_configured;
+static struct completion q6mvm_mb_done;
+static u32 q6mvm_mb_status;
+static struct delayed_work q6mvm_mb_work;
+
+void q6mvm_set_iommu_dev(struct device *dev)
+{
+	q6mvm_iommu_dev = dev;
+}
+EXPORT_SYMBOL_GPL(q6mvm_set_iommu_dev);
 
 #define VSS_IMVM_CMD_CREATE_PASSIVE_CONTROL_SESSION	0x000110FF
 
@@ -82,12 +116,115 @@ static int q6mvm_set_dual_control(struct q6voice_session *mvm)
 	return q6voice_common_send(mvm, &cmd.hdr);
 }
 
+static void q6mvm_setup_mailbox(void)
+{
+	struct apr_device *adev = q6mvm_adev;
+	struct device *adsp_dev = q6mvm_iommu_dev;
+	struct device *pcie_dev;
+	struct vss_ipktexg_cmd_set_mailbox_memory_config cmd = {};
+	phys_addr_t phys;
+	int ret;
+
+	if (!adev || !adsp_dev || q6mvm_mb_configured)
+		return;
+
+	pcie_dev = mhi_sat_get_pcie_dev();
+	if (!pcie_dev)
+		return;
+
+	if (!q6mvm_mb_pages) {
+		dma_coerce_mask_and_coherent(adsp_dev, DMA_BIT_MASK(36));
+		q6mvm_mb_pages = alloc_pages(GFP_KERNEL | GFP_DMA32 | __GFP_ZERO,
+					     get_order(VOICE_MHI_MAILBOX_SIZE));
+		if (!q6mvm_mb_pages) {
+			dev_err(&adev->dev, "voice_mhi: alloc_pages failed\n");
+			return;
+		}
+		phys = page_to_phys(q6mvm_mb_pages);
+		q6mvm_mb_adsp = dma_map_page(adsp_dev, q6mvm_mb_pages, 0,
+					     VOICE_MHI_MAILBOX_SIZE,
+					     DMA_BIDIRECTIONAL);
+		if (dma_mapping_error(adsp_dev, q6mvm_mb_adsp)) {
+			dev_err(&adev->dev, "voice_mhi: ADSP dma_map_page failed\n");
+			__free_pages(q6mvm_mb_pages, get_order(VOICE_MHI_MAILBOX_SIZE));
+			q6mvm_mb_pages = NULL;
+			return;
+		}
+		q6mvm_mb_pcie = dma_map_resource(pcie_dev, phys,
+						 VOICE_MHI_MAILBOX_SIZE,
+						 DMA_BIDIRECTIONAL, 0);
+		if (dma_mapping_error(pcie_dev, q6mvm_mb_pcie)) {
+			dev_err(&adev->dev, "voice_mhi: PCIe dma_map_resource failed\n");
+			dma_unmap_page(adsp_dev, q6mvm_mb_adsp,
+				       VOICE_MHI_MAILBOX_SIZE, DMA_BIDIRECTIONAL);
+			__free_pages(q6mvm_mb_pages, get_order(VOICE_MHI_MAILBOX_SIZE));
+			q6mvm_mb_pages = NULL;
+			return;
+		}
+	}
+
+	cmd.hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
+					  APR_HDR_LEN(APR_HDR_SIZE), APR_PKT_VER);
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.src_port = VOICE_MHI_MAILBOX_SRC_PORT;
+	cmd.hdr.dest_port = 0;
+	cmd.hdr.token = 0;
+	cmd.hdr.opcode = VSS_IPKTEXG_CMD_SET_MAILBOX_MEMORY_CONFIG;
+	cmd.mailbox_mem_address_adsp = q6mvm_mb_adsp;
+	cmd.mailbox_mem_address_pcie = q6mvm_mb_pcie;
+	cmd.mem_size = VOICE_MHI_MAILBOX_SIZE;
+
+	reinit_completion(&q6mvm_mb_done);
+	q6mvm_mb_status = 0xFFFFFFFF;
+	ret = apr_send_pkt(adev, (struct apr_pkt *)&cmd);
+	if (ret < 0) {
+		dev_err(&adev->dev, "voice_mhi: apr_send_pkt failed: %d\n", ret);
+		return;
+	}
+
+	if (!wait_for_completion_timeout(&q6mvm_mb_done, msecs_to_jiffies(1000))) {
+		dev_err(&adev->dev, "voice_mhi: mailbox config timed out\n");
+		return;
+	}
+
+	dev_info(&adev->dev,
+		 "voice_mhi: mailbox config adsp=0x%llx pcie=0x%llx size=0x%x status=0x%x\n",
+		 (u64)q6mvm_mb_adsp, (u64)q6mvm_mb_pcie,
+		 VOICE_MHI_MAILBOX_SIZE, q6mvm_mb_status);
+	if (q6mvm_mb_status == 0)
+		q6mvm_mb_configured = true;
+}
+
+static void q6mvm_mb_work_fn(struct work_struct *work)
+{
+	q6mvm_setup_mailbox();
+	if (!q6mvm_mb_configured && q6mvm_adev)
+		schedule_delayed_work(&q6mvm_mb_work, msecs_to_jiffies(2000));
+}
+
+static int q6mvm_callback(struct apr_device *adev, struct apr_resp_pkt *data)
+{
+	if (data->hdr.dest_port == VOICE_MHI_MAILBOX_SRC_PORT &&
+	    data->hdr.opcode == APR_BASIC_RSP_RESULT) {
+		struct aprv2_ibasic_rsp_result_t *res = data->payload;
+
+		if (res && res->opcode == VSS_IPKTEXG_CMD_SET_MAILBOX_MEMORY_CONFIG) {
+			q6mvm_mb_status = res->status;
+			complete(&q6mvm_mb_done);
+			return 0;
+		}
+	}
+	return q6voice_common_callback(adev, data);
+}
+
 struct q6voice_session *q6mvm_session_create(enum q6voice_path_type path)
 {
 	struct vss_imvm_cmd_create_control_session_cmd cmd = {};
 	struct q6voice_session *mvm;
 	const char *session_name;
 	int ret;
+
+	q6mvm_setup_mailbox();
 
 	cmd.hdr.pkt_size = sizeof(cmd);
 	cmd.hdr.opcode = VSS_IMVM_CMD_CREATE_PASSIVE_CONTROL_SESSION;
@@ -144,11 +281,18 @@ static int q6mvm_probe(struct apr_device *adev)
 	if (ret)
 		return ret;
 
+	q6mvm_adev = adev;
+	init_completion(&q6mvm_mb_done);
+	INIT_DELAYED_WORK(&q6mvm_mb_work, q6mvm_mb_work_fn);
+	schedule_delayed_work(&q6mvm_mb_work, msecs_to_jiffies(2000));
+
 	return of_platform_populate(adev->dev.of_node, NULL, NULL, &adev->dev);
 }
 
 static void q6mvm_remove(struct apr_device *adev)
 {
+	cancel_delayed_work_sync(&q6mvm_mb_work);
+	q6mvm_adev = NULL;
 	of_platform_depopulate(&adev->dev);
 	q6voice_common_remove(adev);
 }
@@ -162,7 +306,7 @@ MODULE_DEVICE_TABLE(of, q6mvm_device_id);
 static struct apr_driver qcom_q6mvm_driver = {
 	.probe = q6mvm_probe,
 	.remove = q6mvm_remove,
-	.callback = q6voice_common_callback,
+	.callback = q6mvm_callback,
 	.driver = {
 		.name = "qcom-q6mvm",
 		.of_match_table = of_match_ptr(q6mvm_device_id),

@@ -4,8 +4,10 @@
 
 #include "q6voice.h"
 
+struct device;
 struct q6voice_session;
 
+void q6mvm_set_iommu_dev(struct device *dev);
 struct q6voice_session *q6mvm_session_create(enum q6voice_path_type path);
 
 int q6mvm_attach(struct q6voice_session *mvm, struct q6voice_session *cvp,
