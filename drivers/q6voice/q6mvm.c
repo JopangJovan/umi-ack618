@@ -3,6 +3,7 @@
 // Copyright (c) 2020, Stephan Gerhold
 
 #include <linux/completion.h>
+#include <linux/debugfs.h>
 #include <linux/dma-mapping.h>
 #include <linux/gfp.h>
 #include <linux/mm.h>
@@ -161,7 +162,7 @@ static void q6mvm_setup_mailbox(void)
 		return;
 
 	if (!q6mvm_mb_pages) {
-		dma_coerce_mask_and_coherent(adsp_dev, DMA_BIT_MASK(32));
+		dma_coerce_mask_and_coherent(adsp_dev, DMA_BIT_MASK(36));
 		q6mvm_mb_pages = alloc_pages(GFP_KERNEL | GFP_DMA32 | __GFP_ZERO,
 					     get_order(VOICE_MHI_MAILBOX_SIZE));
 		if (!q6mvm_mb_pages) {
@@ -303,6 +304,16 @@ int q6mvm_start(struct q6voice_session *mvm, bool state)
 }
 EXPORT_SYMBOL_GPL(q6mvm_start);
 
+static struct dentry *q6mvm_dbgfs;
+
+static int q6mvm_dbg_dump_get(void *data, u64 *val)
+{
+	q6mvm_dump_mailbox();
+	*val = q6mvm_mb_configured ? 1 : 0;
+	return 0;
+}
+DEFINE_DEBUGFS_ATTRIBUTE(q6mvm_dbg_dump_fops, q6mvm_dbg_dump_get, NULL, "%llu\n");
+
 static int q6mvm_probe(struct apr_device *adev)
 {
 	int ret;
@@ -315,12 +326,16 @@ static int q6mvm_probe(struct apr_device *adev)
 	init_completion(&q6mvm_mb_done);
 	INIT_DELAYED_WORK(&q6mvm_mb_work, q6mvm_mb_work_fn);
 	schedule_delayed_work(&q6mvm_mb_work, msecs_to_jiffies(2000));
+	q6mvm_dbgfs = debugfs_create_file("voice_mhi_dump", 0444, NULL, NULL,
+					  &q6mvm_dbg_dump_fops);
 
 	return of_platform_populate(adev->dev.of_node, NULL, NULL, &adev->dev);
 }
 
 static void q6mvm_remove(struct apr_device *adev)
 {
+	debugfs_remove(q6mvm_dbgfs);
+	q6mvm_dbgfs = NULL;
 	cancel_delayed_work_sync(&q6mvm_mb_work);
 	q6mvm_adev = NULL;
 	of_platform_depopulate(&adev->dev);

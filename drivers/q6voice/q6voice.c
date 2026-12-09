@@ -13,8 +13,12 @@
 #include "q6mvm.h"
 #include "q6voice-common.h"
 
+#define VSS_IVOCPROC_TOPOLOGY_ID_NONE			0x00010F70
 #define VSS_IVOCPROC_TOPOLOGY_ID_TX_SM_ECNS		0x00010F71
 #define VSS_IVOCPROC_TOPOLOGY_ID_RX_DEFAULT		0x00010F77
+
+static bool use_none_topo;
+module_param(use_none_topo, bool, 0644);
 
 struct q6voice_path_runtime {
 	struct q6voice_session *sessions[Q6VOICE_SERVICE_COUNT];
@@ -71,7 +75,7 @@ static struct q6voice_session *session_create_v3(enum q6voice_path_type type,
 static int q6voice_path_start(struct q6voice_path *p)
 {
 	struct device *dev = p->v->dev;
-	struct q6voice_session *mvm, *cvs, *cvp;
+	struct q6voice_session *mvm, *cvp;
 	int ret;
 
 	dev_info(dev, "start path %d (tx_port=%d->0x%x rx_port=%d->0x%x cvd_v2_3=%d)\n",
@@ -86,30 +90,21 @@ static int q6voice_path_start(struct q6voice_path *p)
 		p->runtime->sessions[Q6VOICE_SERVICE_MVM] = mvm;
 	}
 
-	cvs = p->runtime->sessions[Q6VOICE_SERVICE_CVS];
-	if (!cvs) {
-		cvs = q6cvs_session_create(p->type);
-		if (IS_ERR(cvs)) {
-			dev_warn(dev, "failed to create cvs passive session: %ld\n",
-				 PTR_ERR(cvs));
-			cvs = NULL;
-		} else {
-			p->runtime->sessions[Q6VOICE_SERVICE_CVS] = cvs;
-		}
-	}
-
 	cvp = p->runtime->sessions[Q6VOICE_SERVICE_CVP];
 	if (!cvp) {
+		u32 tx_t = use_none_topo ? VSS_IVOCPROC_TOPOLOGY_ID_NONE : p->tx_topo;
+		u32 rx_t = use_none_topo ? VSS_IVOCPROC_TOPOLOGY_ID_NONE : p->rx_topo;
+
 		if (p->v->cvd_v2_3)
 			cvp = session_create_v3(p->type,
 						q6afe_get_port_id(p->tx_port),
 						q6afe_get_port_id(p->rx_port),
-						p->tx_topo, p->rx_topo);
+						tx_t, rx_t);
 		else
 			cvp = session_create(p->type,
 					     q6afe_get_port_id(p->tx_port),
 					     q6afe_get_port_id(p->rx_port),
-					     p->tx_topo, p->rx_topo);
+					     tx_t, rx_t);
 
 		if (IS_ERR(cvp))
 			return PTR_ERR(cvp);
@@ -133,9 +128,8 @@ static int q6voice_path_start(struct q6voice_path *p)
 		int r_mrx = q6cvp_set_mute(cvp, false, false);
 		int r_mtx = q6cvp_set_mute(cvp, true, false);
 
-		dev_info(dev, "mvm=0x%x cvs=0x%x cvp=0x%x vol=%d unmute_rx=%d unmute_tx=%d\n",
-			 mvm->handle, cvs ? cvs->handle : 0, cvp->handle,
-			 r_vol, r_mrx, r_mtx);
+		dev_info(dev, "mvm=0x%x cvp=0x%x vol=%d unmute_rx=%d unmute_tx=%d\n",
+			 mvm->handle, cvp->handle, r_vol, r_mrx, r_mtx);
 	}
 
 	ret = q6mvm_start(mvm, true);
