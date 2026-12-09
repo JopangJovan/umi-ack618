@@ -56,6 +56,7 @@ grep -q "mhi_satellite.o" "$SRC/drivers/bus/mhi/host/Makefile" || \
   echo 'obj-$(CONFIG_MHI_BUS) += mhi_satellite.o' >> "$SRC/drivers/bus/mhi/host/Makefile"
 python3 "$REPO_ROOT/scripts/patch-sm8250-cs35l41.py" "$SRC/sound/soc/qcom/sm8250.c"
 python3 "$REPO_ROOT/scripts/patch-q6asm-period.py" "$SRC/sound/soc/qcom/qdsp6/q6asm-dai.c"
+python3 "$REPO_ROOT/scripts/patch-ath11k-regd.py" "$SRC/drivers/net/wireless/ath/ath11k/wmi.c"
 echo "=== Installing Q6Voice (MVM/CVS/CVP/DAI) for cellular voice calls ==="
 cp "$REPO_ROOT/drivers/q6voice/qcom,q6voice.h" "$SRC/include/dt-bindings/sound/"
 cp "$REPO_ROOT/drivers/q6voice/"q6*.c "$REPO_ROOT/drivers/q6voice/"q6*.h "$SRC/sound/soc/qcom/qdsp6/"
