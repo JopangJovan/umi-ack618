@@ -253,20 +253,71 @@ struct mhi_sat_driver_state {
 static struct mhi_sat_driver_state mhi_sat_drv;
 static struct device *mhi_sat_adsp_pcie_dev;
 static phys_addr_t mhi_sat_ring_phys;
+static dma_addr_t mhi_sat_ring_iova;
 static size_t mhi_sat_ring_len;
+static phys_addr_t mhi_sat_buf_phys;
+static dma_addr_t mhi_sat_buf_iova;
+static size_t mhi_sat_buf_len;
+
+static void mhi_sat_dump_chan_pkts(const char *tag, void __iomem *rbase_va,
+				   void __iomem *buf_va, u32 rbase_iova,
+				   u32 rlen, u32 wp_iova)
+{
+	u32 n = rlen / 16;
+	u32 wp_idx, k;
+
+	if (!n || wp_iova < rbase_iova || wp_iova >= rbase_iova + rlen)
+		return;
+	wp_idx = (wp_iova - rbase_iova) / 16;
+	for (k = 1; k <= 4; k++) {
+		u32 idx = (wp_idx + n - k) % n;
+		u32 tre_off = (rbase_iova - (u32)mhi_sat_ring_iova) + idx * 16;
+		u64 ptr;
+		u32 d0, d1;
+
+		if (tre_off + 16 > mhi_sat_ring_len)
+			continue;
+		ptr = readl(rbase_va + tre_off) |
+		      ((u64)readl(rbase_va + tre_off + 4) << 32);
+		d0 = readl(rbase_va + tre_off + 8);
+		d1 = readl(rbase_va + tre_off + 12);
+		if (buf_va && ptr >= mhi_sat_buf_iova &&
+		    ptr + 32 <= mhi_sat_buf_iova + mhi_sat_buf_len) {
+			u32 boff = (u32)(ptr - mhi_sat_buf_iova);
+			u32 p0 = readl(buf_va + boff + 0);
+			u32 p1 = readl(buf_va + boff + 4);
+			u32 p2 = readl(buf_va + boff + 8);
+			u32 p3 = readl(buf_va + boff + 12);
+			u32 p4 = readl(buf_va + boff + 16);
+			u32 p5 = readl(buf_va + boff + 20);
+			u32 p6 = readl(buf_va + boff + 24);
+			u32 p7 = readl(buf_va + boff + 28);
+
+			pr_info("mhi_sat_pkt %s[%u] len=%u fl=%08x: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+				tag, idx, d0 & 0xFFFF, d1,
+				p0, p1, p2, p3, p4, p5, p6, p7);
+		} else {
+			pr_info("mhi_sat_pkt %s[%u] ptr=0x%llx d0=%08x d1=%08x\n",
+				tag, idx, ptr, d0, d1);
+		}
+	}
+}
 
 void mhi_sat_dump_rings(void)
 {
-	void __iomem *base;
-	u32 w[14];
+	void __iomem *base, *buf_va = NULL;
+	u32 w[14], c50[11], c51[11];
 	int i;
 
 	if (!mhi_sat_ring_phys || mhi_sat_ring_len < 0x1000)
 		return;
 
-	base = ioremap_wc(mhi_sat_ring_phys, 0x1000);
+	base = ioremap_wc(mhi_sat_ring_phys, mhi_sat_ring_len);
 	if (!base)
 		return;
+
+	if (mhi_sat_buf_phys && mhi_sat_buf_len >= 0x1000)
+		buf_va = ioremap_wc(mhi_sat_buf_phys, mhi_sat_buf_len);
 
 	for (i = 0; i < 14; i++)
 		w[i] = readl(base + 0x10 + i * 4);
@@ -275,17 +326,22 @@ void mhi_sat_dump_rings(void)
 		w[8], w[9], w[10], w[11], w[12], w[13]);
 
 	for (i = 0; i < 11; i++)
-		w[i] = readl(base + 0x810 + i * 4);
+		c50[i] = readl(base + 0x810 + i * 4);
 	pr_info("mhi_sat_dump CCA50@+0x810: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
-		w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7],
-		w[8], w[9], w[10]);
+		c50[0], c50[1], c50[2], c50[3], c50[4], c50[5], c50[6], c50[7],
+		c50[8], c50[9], c50[10]);
 
 	for (i = 0; i < 11; i++)
-		w[i] = readl(base + 0xc10 + i * 4);
+		c51[i] = readl(base + 0xc10 + i * 4);
 	pr_info("mhi_sat_dump CCA51@+0xc10: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
-		w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7],
-		w[8], w[9], w[10]);
+		c51[0], c51[1], c51[2], c51[3], c51[4], c51[5], c51[6], c51[7],
+		c51[8], c51[9], c51[10]);
 
+	mhi_sat_dump_chan_pkts("TX50", base, buf_va, c50[3], c50[5], c50[9]);
+	mhi_sat_dump_chan_pkts("RX51", base, buf_va, c51[3], c51[5], c51[9]);
+
+	if (buf_va)
+		iounmap(buf_va);
 	iounmap(base);
 }
 EXPORT_SYMBOL_GPL(mhi_sat_dump_rings);
@@ -437,7 +493,12 @@ static void mhi_sat_process_cmds(struct mhi_sat_cntrl *sat_cntrl,
 			map->dma_addr = iova;
 			if (!mhi_sat_ring_phys && map->len == 65536) {
 				mhi_sat_ring_phys = map->phys_addr;
+				mhi_sat_ring_iova = iova;
 				mhi_sat_ring_len = map->len;
+			} else if (!mhi_sat_buf_phys && map->len == 262144) {
+				mhi_sat_buf_phys = map->phys_addr;
+				mhi_sat_buf_iova = iova;
+				mhi_sat_buf_len = map->len;
 			}
 
 			mutex_lock(&sat_cntrl->list_mutex);

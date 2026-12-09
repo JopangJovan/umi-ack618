@@ -167,8 +167,12 @@ static void q6voice_session_callback(struct q6voice_session *s,
 	struct aprv2_ibasic_rsp_result_t *result = data->payload;
 	unsigned long flags;
 
-	if (data->hdr.opcode != APR_BASIC_RSP_RESULT)
+	if (data->hdr.opcode != APR_BASIC_RSP_RESULT) {
+		dev_info(s->dev, "async event opcode=%#x src=%#x dst=%#x size=%d\n",
+			 data->hdr.opcode, data->hdr.src_port,
+			 data->hdr.dest_port, data->hdr.pkt_size);
 		return; /* Not handled here */
+	}
 
 	dev_dbg(s->dev, "basic result: opcode %#x, status: %#x\n",
 		result->opcode, result->status);
