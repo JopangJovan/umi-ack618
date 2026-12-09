@@ -340,8 +340,31 @@ void mhi_sat_dump_rings(void)
 	mhi_sat_dump_chan_pkts("TX50", base, buf_va, c50[3], c50[5], c50[9]);
 	mhi_sat_dump_chan_pkts("RX51", base, buf_va, c51[3], c51[5], c51[9]);
 
-	if (buf_va)
+	if (buf_va) {
+		u32 off, found = 0;
+
+		for (off = 0; off + 40 <= mhi_sat_buf_len && found < 8; off += 4) {
+			u32 op = readl(buf_va + off);
+
+			if (op == 0x000110fe || op == 0x000110ff || op == 0x000110f7) {
+				char name[21];
+				int j;
+
+				for (j = 0; j < 20; j++) {
+					u8 c = readb(buf_va + off + 4 + j);
+					name[j] = (c >= 0x20 && c < 0x7f) ? c : '.';
+				}
+				name[20] = '\0';
+				pr_info("mhi_sat_scan @0x%x op=0x%08x name='%s' w0=%08x w1=%08x w2=%08x\n",
+					off, op, name,
+					off >= 16 ? readl(buf_va + off - 16) : 0,
+					off >= 12 ? readl(buf_va + off - 12) : 0,
+					off >= 8 ? readl(buf_va + off - 8) : 0);
+				found++;
+			}
+		}
 		iounmap(buf_va);
+	}
 	iounmap(base);
 }
 EXPORT_SYMBOL_GPL(mhi_sat_dump_rings);

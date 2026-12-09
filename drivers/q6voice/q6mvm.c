@@ -30,6 +30,9 @@ struct vss_ipktexg_cmd_set_mailbox_memory_config {
 } __packed;
 
 static struct apr_device *q6mvm_adev;
+static char q6mvm_override_name[20];
+module_param_string(session_name, q6mvm_override_name,
+		    sizeof(q6mvm_override_name), 0644);
 static struct device *q6mvm_iommu_dev;
 static struct page *q6mvm_mb_pages;
 static dma_addr_t q6mvm_mb_adsp;
@@ -260,9 +263,12 @@ struct q6voice_session *q6mvm_session_create(enum q6voice_path_type path)
 	cmd.hdr.pkt_size = sizeof(cmd);
 	cmd.hdr.opcode = VSS_IMVM_CMD_CREATE_PASSIVE_CONTROL_SESSION;
 
-	session_name = q6mvm_session_name(path);
-	if (session_name)
+	session_name = q6mvm_override_name[0] ? q6mvm_override_name
+					      : q6mvm_session_name(path);
+	if (session_name) {
 		strscpy(cmd.name, session_name, sizeof(cmd.name));
+		pr_info("q6mvm: create passive session name='%s'\n", cmd.name);
+	}
 
 	mvm = q6voice_session_create(Q6VOICE_SERVICE_MVM, path, &cmd.hdr);
 	if (IS_ERR(mvm))
