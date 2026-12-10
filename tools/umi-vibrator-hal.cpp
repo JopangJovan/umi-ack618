@@ -8,10 +8,9 @@
  */
 
 #include <android/binder_ibinder.h>
-#include <android/binder_manager.h>
 #include <android/binder_parcel.h>
-#include <android/binder_process.h>
 #include <android/binder_status.h>
+#include <dlfcn.h>
 
 #include <algorithm>
 #include <atomic>
@@ -33,7 +32,6 @@
 namespace {
 
 constexpr const char *kInterfaceDescriptor = "android.hardware.vibrator.IVibrator";
-constexpr const char *kCallbackDescriptor = "android.hardware.vibrator.IVibratorCallback";
 constexpr const char *kDefaultServiceName = "android.hardware.vibrator.IVibrator/default";
 constexpr int32_t kInterfaceVersion = 2;
 constexpr const char *kInterfaceHash = "ea8742d6993e1a82917da38b9938e537aa7fcb54";
@@ -545,8 +543,32 @@ static binder_status_t onTransact(AIBinder *binder, transaction_code_t code,
 } // namespace
 
 int main() {
-    ABinderProcess_setThreadPoolMaxThreadCount(2);
-    ABinderProcess_startThreadPool();
+    void *lib = dlopen("libbinder_ndk.so", RTLD_NOW);
+    if (!lib) {
+        fprintf(stderr, "umi-vibrator-hal: dlopen(libbinder_ndk.so) failed: %s\n", dlerror());
+        return 1;
+    }
+    using SetMaxThreadsFn = bool (*)(uint32_t);
+    using StartPoolFn = void (*)();
+    using JoinPoolFn = void (*)();
+    using AddServiceFn = binder_status_t (*)(AIBinder *, const char *);
+
+    auto setMaxThreads = reinterpret_cast<SetMaxThreadsFn>(
+        dlsym(lib, "ABinderProcess_setThreadPoolMaxThreadCount"));
+    auto startPool = reinterpret_cast<StartPoolFn>(
+        dlsym(lib, "ABinderProcess_startThreadPool"));
+    auto joinPool = reinterpret_cast<JoinPoolFn>(
+        dlsym(lib, "ABinderProcess_joinThreadPool"));
+    auto addService = reinterpret_cast<AddServiceFn>(
+        dlsym(lib, "AServiceManager_addService"));
+
+    if (!setMaxThreads || !startPool || !joinPool || !addService) {
+        fprintf(stderr, "umi-vibrator-hal: missing libbinder_ndk symbols\n");
+        return 1;
+    }
+
+    setMaxThreads(2);
+    startPool();
 
     AIBinder_Class *clazz = AIBinder_Class_define(
         kInterfaceDescriptor, onCreate, onDestroy, onTransact);
@@ -566,7 +588,7 @@ int main() {
     const char *svcName = getenv("VIBRATOR_SERVICE_NAME");
     if (!svcName || !svcName[0]) svcName = kDefaultServiceName;
 
-    binder_status_t st = AServiceManager_addService(binder, svcName);
+    binder_status_t st = addService(binder, svcName);
     if (st != STATUS_OK) {
         fprintf(stderr, "umi-vibrator-hal: AServiceManager_addService(%s) failed: %d\n",
                 svcName, st);
@@ -575,7 +597,7 @@ int main() {
     }
     fprintf(stderr, "umi-vibrator-hal: registered %s\n", svcName);
 
-    ABinderProcess_joinThreadPool();
+    joinPool();
     AIBinder_decStrong(binder);
     return 0;
 }
