@@ -60,6 +60,17 @@ service ack618_raise_wake /system/bin/sh -c "if [ -x /vendor/bin/umi-raise-wake 
     seclabel u:r:init:s0
     disabled
 
+# Register IVibrator/default for OneUI 9 (when vendor/etc/init lacks a default vibrator rc).
+service ack618_vibrator /vendor/bin/hw/vibrator-service
+    class hal
+    user system
+    group system
+    interface aidl android.hardware.vibrator.IVibrator/default
+    disabled
+
+on property:ro.product.system.brand=samsung
+    start ack618_vibrator
+
 # Register IVibrator/vibratorfeature alongside IVibrator/default so HyperOS/MIUI
 # VibratorManagerService unblocks natively (harmless on ColorOS/AOSP).
 service ack618_vibratorfeature /vendor/bin/hw/vibrator-service
