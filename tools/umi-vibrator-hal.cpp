@@ -413,7 +413,7 @@ static binder_status_t onTransact(AIBinder *binder, transaction_code_t code,
             int32_t timeoutMs = 0;
             AIBinder *cb = nullptr;
             AParcel_readInt32(in, &timeoutMs);
-            AParcel_readNullableStrongBinder(in, &cb);
+            AParcel_readStrongBinder(in, &cb);
             vib->on(timeoutMs, cb);
             return writeOk(out);
         }
@@ -423,7 +423,7 @@ static binder_status_t onTransact(AIBinder *binder, transaction_code_t code,
             AIBinder *cb = nullptr;
             AParcel_readInt32(in, &effect);
             AParcel_readByte(in, &strength);
-            AParcel_readNullableStrongBinder(in, &cb);
+            AParcel_readStrongBinder(in, &cb);
             int32_t ms = vib->perform(effect, strength, cb);
             if (ms < 0) return writeUnsupported(out);
             writeOk(out);
@@ -500,7 +500,7 @@ static binder_status_t onTransact(AIBinder *binder, transaction_code_t code,
                 steps.push_back(s);
             }
             AIBinder *cb = nullptr;
-            AParcel_readNullableStrongBinder(in, &cb);
+            AParcel_readStrongBinder(in, &cb);
             vib->compose(std::move(steps), cb);
             return writeOk(out);
         }
