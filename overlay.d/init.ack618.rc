@@ -45,7 +45,7 @@ service ack618_fod_light /system/bin/app_process /system/bin UmiFodLight
     user root
     group root system graphics
     seclabel u:r:init:s0
-    setenv CLASSPATH /data/adb/modules/umi_disable_fodbridge/UmiFodLight.dex
+    setenv CLASSPATH /vendor/etc/umi-fod/UmiFodLight.dex:/data/adb/modules/umi_disable_fodbridge/UmiFodLight.dex
     disabled
 
 service ack618_fod_bridge /data/adb/modules/umi_disable_fodbridge/umi-fod-bridge
@@ -109,6 +109,65 @@ on property:init.svc.oplusHmbirdBpfManager=running
 
 on property:init.svc.oplusHmbirdBpfManager=restarting
     stop oplusHmbirdBpfManager
+
+on property:init.svc.fabric_crypto=running
+    stop fabric_crypto
+
+on property:init.svc.fabric_crypto=restarting
+    stop fabric_crypto
+
+on property:sys.usb.config=none && property:sys.usb.configfs=1 && property:ro.product.system.brand=samsung
+    write /config/usb_gadget/g1/UDC "none"
+    stop adbd
+    setprop sys.usb.ffs.ready 0
+    write /config/usb_gadget/g1/bDeviceClass 0
+    write /config/usb_gadget/g1/bDeviceSubClass 0
+    write /config/usb_gadget/g1/bDeviceProtocol 0
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    rm /config/usb_gadget/g1/configs/b.1/f3
+    setprop sys.usb.state ${sys.usb.config}
+
+on property:sys.usb.config=sec_charging && property:sys.usb.configfs=1
+    write /config/usb_gadget/g1/UDC "none"
+    stop adbd
+    setprop sys.usb.ffs.ready 0
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    rm /config/usb_gadget/g1/configs/b.1/f3
+    setprop sys.usb.state ${sys.usb.config}
+
+on property:sys.usb.config=sec_charging,adb && property:sys.usb.configfs=1
+    start adbd
+
+on property:sys.usb.ffs.ready=1 && property:sys.usb.config=sec_charging,adb && property:sys.usb.configfs=1
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    rm /config/usb_gadget/g1/configs/b.1/f3
+    write /config/usb_gadget/g1/idVendor 0x18d1
+    write /config/usb_gadget/g1/idProduct 0x4ee7
+    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"
+    symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1
+    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+    setprop sys.usb.state ${sys.usb.config}
+
+on property:sys.usb.config=adb && property:sys.usb.configfs=1 && property:ro.product.system.brand=samsung
+    start adbd
+
+on property:sys.usb.ffs.ready=1 && property:sys.usb.config=adb && property:sys.usb.configfs=1 && property:ro.product.system.brand=samsung
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    rm /config/usb_gadget/g1/configs/b.1/f3
+    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"
+    symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1
+    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+    setprop sys.usb.state ${sys.usb.config}
+
+on property:sys.usb.config=mtp,adb && property:sys.usb.configfs=1 && property:ro.product.system.brand=samsung
+    start adbd
+
+on property:sys.usb.config=ptp,adb && property:sys.usb.configfs=1 && property:ro.product.system.brand=samsung
+    start adbd
 
 on property:sys.usb.config=mtp && property:sys.usb.configfs=1
     rm /config/usb_gadget/g1/configs/b.1/f1
