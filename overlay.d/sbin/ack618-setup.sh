@@ -368,6 +368,15 @@ if [ -f /data/vendor/wifi/wpa/p2p_supplicant.conf ]; then
   sed -i 's/^p2p_no_group_iface=1/p2p_no_group_iface=0/; s/^p2p_device_random_mac_addr=1/p2p_device_random_mac_addr=0/; s/^p2p_interface_random_mac_addr=1/p2p_interface_random_mac_addr=0/; /^p2p_device_persistent_mac_addr=/d' /data/vendor/wifi/wpa/p2p_supplicant.conf 2>/dev/null || true
 fi
 
+if [ -s /vendor/etc/service-bluetooth.jar ]; then
+  cp -f /vendor/etc/service-bluetooth.jar /data/vendor/display/hwc3/service-bluetooth.jar 2>>"$LOG"
+  chmod 0644 /data/vendor/display/hwc3/service-bluetooth.jar 2>/dev/null || true
+  chcon u:object_r:system_file:s0 /data/vendor/display/hwc3/service-bluetooth.jar 2>/dev/null || true
+  for btjar in /apex/com.android.bt/javalib/service-bluetooth.jar /apex/com.android.bt@*/javalib/service-bluetooth.jar; do
+    [ -f "$btjar" ] && mount --bind /data/vendor/display/hwc3/service-bluetooth.jar "$btjar" 2>>"$LOG"
+  done
+fi
+
 if [ -f /data/adb/modules/umi_cam_fix/vulkan.adreno_yuvfix.so ]; then
   cp /data/adb/modules/umi_cam_fix/vulkan.adreno_yuvfix.so /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
   chmod 0644 /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"
