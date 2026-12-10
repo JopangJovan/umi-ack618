@@ -376,6 +376,15 @@ if [ -s /vendor/etc/service-bluetooth.jar ]; then
     [ -f "$btjar" ] && mount --bind /data/vendor/display/hwc3/service-bluetooth.jar "$btjar" 2>>"$LOG"
   done
 fi
+if [ "$(getprop ro.product.system.brand)" = "samsung" ] && [ -s /vendor/etc/bluetooth_qti_audio_policy_configuration.xml ] && ! grep -q " /vendor/etc/bluetooth_qti_audio_policy_configuration.xml " /proc/mounts 2>/dev/null; then
+  sed 's|<module name="bluetooth_qti"|<module name="bluetooth"|' /vendor/etc/bluetooth_qti_audio_policy_configuration.xml > /data/vendor/display/hwc3/bluetooth_audio_policy_configuration.xml.tmp 2>>"$LOG"
+  if [ -s /data/vendor/display/hwc3/bluetooth_audio_policy_configuration.xml.tmp ]; then
+    mv -f /data/vendor/display/hwc3/bluetooth_audio_policy_configuration.xml.tmp /data/vendor/display/hwc3/bluetooth_audio_policy_configuration.xml
+    chmod 0644 /data/vendor/display/hwc3/bluetooth_audio_policy_configuration.xml
+    chcon u:object_r:vendor_configs_file:s0 /data/vendor/display/hwc3/bluetooth_audio_policy_configuration.xml 2>/dev/null || true
+    mount --bind /data/vendor/display/hwc3/bluetooth_audio_policy_configuration.xml /vendor/etc/bluetooth_qti_audio_policy_configuration.xml 2>>"$LOG"
+  fi
+fi
 
 if [ -f /data/adb/modules/umi_cam_fix/vulkan.adreno_yuvfix.so ]; then
   cp /data/adb/modules/umi_cam_fix/vulkan.adreno_yuvfix.so /data/vendor/display/hwc3/vulkan.freedreno.so 2>>"$LOG"

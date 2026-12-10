@@ -68,8 +68,18 @@ service ack618_vibrator /vendor/bin/hw/vibrator-service
     interface aidl android.hardware.vibrator.IVibrator/default
     disabled
 
+# Register AIDL IBluetoothAudioProviderFactory/default for OneUI 9 standalone A2DP HAL.
+service ack618_btaudio /vendor/bin/hw/umi-btaudio-hal
+    class hal
+    user root
+    group root audio bluetooth system
+    seclabel u:r:init:s0
+    interface aidl android.hardware.bluetooth.audio.IBluetoothAudioProviderFactory/default
+    disabled
+
 on property:ro.product.system.brand=samsung
     start ack618_vibrator
+    start ack618_btaudio
 
 # Register IVibrator/vibratorfeature alongside IVibrator/default so HyperOS/MIUI
 # VibratorManagerService unblocks natively (harmless on ColorOS/AOSP).
