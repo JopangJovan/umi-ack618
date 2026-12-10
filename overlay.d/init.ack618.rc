@@ -48,13 +48,13 @@ service ack618_fod_light /system/bin/app_process /system/bin UmiFodLight
     setenv CLASSPATH /vendor/etc/umi-fod/UmiFodLight.dex:/data/adb/modules/umi_disable_fodbridge/UmiFodLight.dex
     disabled
 
-service ack618_fod_bridge /data/adb/modules/umi_disable_fodbridge/umi-fod-bridge
+service ack618_fod_bridge /system/bin/sh -c "if [ -x /vendor/bin/umi-fod-bridge ]; then exec /vendor/bin/umi-fod-bridge; else exec /data/adb/modules/umi_disable_fodbridge/umi-fod-bridge; fi"
     user root
     group root system input
     seclabel u:r:init:s0
     disabled
 
-service ack618_raise_wake /data/adb/modules/umi_disable_fodbridge/umi-raise-wake
+service ack618_raise_wake /system/bin/sh -c "if [ -x /vendor/bin/umi-raise-wake ]; then exec /vendor/bin/umi-raise-wake; else exec /data/adb/modules/umi_disable_fodbridge/umi-raise-wake; fi"
     user root
     group root system input
     seclabel u:r:init:s0
