@@ -32,7 +32,9 @@
 namespace {
 
 constexpr const char *kInterfaceDescriptor = "android.hardware.vibrator.IVibrator";
+constexpr const char *kCallbackDescriptor = "android.hardware.vibrator.IVibratorCallback";
 constexpr const char *kDefaultServiceName = "android.hardware.vibrator.IVibrator/default";
+static AIBinder_Class *g_cbClass = nullptr;
 constexpr int32_t kInterfaceVersion = 2;
 constexpr const char *kInterfaceHash = "ea8742d6993e1a82917da38b9938e537aa7fcb54";
 
@@ -69,8 +71,8 @@ constexpr int32_t CAP_ON_CALLBACK = 1 << 0;
 constexpr int32_t CAP_PERFORM_CALLBACK = 1 << 1;
 constexpr int32_t CAP_AMPLITUDE_CONTROL = 1 << 2;
 constexpr int32_t CAP_COMPOSE_EFFECTS = 1 << 5;
-constexpr int32_t CAP_GET_RESONANT_FREQUENCY = 1 << 6;
-constexpr int32_t CAP_GET_Q_FACTOR = 1 << 7;
+constexpr int32_t CAP_GET_RESONANT_FREQUENCY = 1 << 7;
+constexpr int32_t CAP_GET_Q_FACTOR = 1 << 8;
 
 constexpr int32_t kCapabilities = CAP_ON_CALLBACK | CAP_PERFORM_CALLBACK |
                                   CAP_AMPLITUDE_CONTROL | CAP_COMPOSE_EFFECTS |
@@ -142,6 +144,9 @@ static std::string findAw8697Sysfs() {
 
 static void fireCallback(AIBinder *cb) {
     if (!cb) return;
+    if (g_cbClass) {
+        AIBinder_associateClass(cb, g_cbClass);
+    }
     AParcel *in = nullptr;
     if (AIBinder_prepareTransaction(cb, &in) == STATUS_OK && in) {
         AParcel *out = nullptr;
@@ -202,9 +207,6 @@ class Aw8697Vibrator {
             std::lock_guard<std::mutex> lk(hwLock_);
             char gbuf[16];
             snprintf(gbuf, sizeof(gbuf), "0x%02x", currentGain_);
-            writeSysfs(sysfs_ + "/activate", "0");
-            writeSysfs(sysfs_ + "/ram_vbat_comp", "0");
-            writeSysfs(sysfs_ + "/activate_mode", "1");
             writeSysfs(sysfs_ + "/gain", gbuf);
             writeSysfs(sysfs_ + "/duration", std::to_string(timeoutMs));
             writeSysfs(sysfs_ + "/activate", "1");
@@ -356,9 +358,6 @@ class Aw8697Vibrator {
         std::lock_guard<std::mutex> lk(hwLock_);
         char gbuf[16];
         snprintf(gbuf, sizeof(gbuf), "0x%02x", gain);
-        writeSysfs(sysfs_ + "/activate", "0");
-        writeSysfs(sysfs_ + "/ram_vbat_comp", "0");
-        writeSysfs(sysfs_ + "/activate_mode", "1");
         writeSysfs(sysfs_ + "/gain", gbuf);
         writeSysfs(sysfs_ + "/index", std::to_string(index));
         writeSysfs(sysfs_ + "/duration", std::to_string(fallbackMs));
@@ -569,6 +568,14 @@ int main() {
 
     setMaxThreads(2);
     startPool();
+
+    g_cbClass = AIBinder_Class_define(
+        kCallbackDescriptor,
+        [](void *a) -> void * { return a; },
+        [](void *) {},
+        [](AIBinder *, transaction_code_t, const AParcel *, AParcel *) -> binder_status_t {
+            return STATUS_UNKNOWN_TRANSACTION;
+        });
 
     AIBinder_Class *clazz = AIBinder_Class_define(
         kInterfaceDescriptor, onCreate, onDestroy, onTransact);
